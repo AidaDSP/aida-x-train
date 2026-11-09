@@ -1,10 +1,18 @@
 # -*- coding: utf-8 -*-
 """
+AIDA-X Dataset and Signal Generation Utilities
 
-AIDA-X-TRAIN Gradio UI
+Methods to generate calibration signals, sweeps, and dataset measurements
+for amplifier and virtual analog modeling experiments.
 
-This file contains the methods to generate the dataset for the experiments.
+The test signals and sweeps modulated with an exponential/quadratic amplitude curve,
+engineered to stimulate the edge-of-breakup non-linearities in tube amplifiers,
+are based on and inspired by Oleg Kapitonov's tubeAmp-Designer project:
+https://github.com/olegkapitonov/tubeAmp-Designer.git
+Copyright (c) 2020 Oleg Kapitonov (SPDX-License-Identifier: GPL-3.0-only).
 
+Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+SPDX-License-Identifier: MIT
 """
 
 import os, shutil
@@ -67,8 +75,14 @@ _V1_CALIBRATION_FREQS_HZ = [31.847, 95.493, 238.732, 318.31, 397.887, 477.464, 5
 _V1_FREQ_WEIGHTS = [1.0, 0.8, 0.75, 0.6, 0.55, 0.5, 0.5, 0.4, 0.35, 0.3, 0.25, 0.2, 0.35, 0.75, 1.0]
 def createTestFile_v1(calibration_freqs=_V1_CALIBRATION_FREQS, freq_weights=_V1_FREQ_WEIGHTS, samplerate: int = 48000):
     """
-    Based on the original code from tubeAmp-Designer
+    Creates calibration signals and edge-of-breakup test signals.
 
+    Generates sine tones across calibration frequencies modulated with an
+    exponential/quadratic amplitude envelope (i / (N - 1))^2, engineered to
+    progressively drive guitar amplifiers into their non-linear edge-of-breakup regime.
+    Includes silence intervals and a logarithmic chirp sweep.
+
+    Based on the original code from tubeAmp-Designer:
     https://github.com/olegkapitonov/tubeAmp-Designer.git
 
     Copyright (c) 2020 Oleg Kapitonov

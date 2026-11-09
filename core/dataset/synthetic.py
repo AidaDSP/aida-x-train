@@ -8,6 +8,11 @@ Produces Edge Impulse Data Acquisition JSON files with N parameter axes
 mean a Cartesian explosion of recording sessions that most builders
 cannot fulfil).
 
+The excitation signal features logarithmic sweeps modulated by an exponential/power
+growth curve, engineered to systematically probe amplifier edge-of-breakup
+non-linearities across dynamic ranges and frequencies. This approach is inspired
+by Oleg Kapitonov's tubeAmp-Designer project (https://github.com/olegkapitonov/tubeAmp-Designer.git).
+
 Sensor axis layout for N params:
     [input_audio, param_1, ..., param_N, target_audio]
 
@@ -45,12 +50,25 @@ def _build_payload(
     n = int(duration_sec * sr)
     t = np.arange(n) / sr
 
-    # Dry input: 110 Hz sine + light noise, 100 ms leading silence.
-    drive = (
-        np.sin(2 * np.pi * 110 * t) * 0.5
-        + np.random.normal(0, 0.05, n)
-    ).astype(np.float32)
-    drive[: int(0.1 * sr)] = 0.0
+    # Dry input: logarithmic sine sweep modulated by an exponential/quadratic amplitude
+    # envelope, engineered to stimulate the edge of breakup across frequencies and levels.
+    # Inspired by Oleg Kapitonov's tubeAmp-Designer (https://github.com/olegkapitonov/tubeAmp-Designer.git).
+    silence_samples = int(0.05 * sr)  # 50 ms leading silence
+    sweep_samples = n - silence_samples
+    if sweep_samples > 0:
+        t_sweep = np.linspace(0, sweep_samples / sr, sweep_samples, endpoint=False)
+        f0, f1 = 40.0, min(12000.0, sr / 2.0 - 500.0)
+        beta = (sweep_samples / sr) / np.log(f1 / f0)
+        phi = 2 * np.pi * beta * f0 * (np.power(f1 / f0, t_sweep / (sweep_samples / sr)) - 1.0)
+        raw_sweep = np.sin(phi)
+        # Quadratic/exponential amplitude envelope (i / (N - 1))^2 to probe edge of breakup
+        amp_env = (np.arange(sweep_samples) / max(1, sweep_samples - 1)) ** 2
+        drive = np.zeros(n, dtype=np.float32)
+        drive[silence_samples:] = (
+            raw_sweep * amp_env * 0.7 + np.random.normal(0, 0.01, sweep_samples)
+        ).astype(np.float32)
+    else:
+        drive = np.zeros(n, dtype=np.float32)
 
     # Target: tanh non-linearity scaled by each param in sequence.
     # First param drives gain, remaining params scale amplitude.
