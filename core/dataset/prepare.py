@@ -178,11 +178,10 @@ def _split_from_name(name: str) -> Optional[str]:
 
     The conventions in the published region files are:
 
-    - a trailing underscore disables a region ('train_', 'nam_test+val_').
+    - a trailing underscore disables a region (e.g. 'train_', 'test+val_').
       These are spares, kept in the file but excluded from training.
-    - a name mentioning both validation and test ('nam_val+test' or
-      'nam_test+val', in either order) marks one region to be divided
-      between the two.
+    - a name mentioning both validation and test (e.g. 'val+test' or
+      'test+val', in either order) marks one region to be used for both.
     - otherwise the name is matched on 'train', 'val' or 'test'.
     - everything else ('samplerate', 'noise', 'blips', 'end', bare numbers)
       is annotation and belongs to no split.

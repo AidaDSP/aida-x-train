@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 import numpy as np
 
-# Training using the simplified trainers in NAM is done at 48k.
+# Blip calibration reference sample rate is 48k.
 STANDARD_SAMPLE_RATE = 48_000.0
 
 class _DataInfo(BaseModel):
