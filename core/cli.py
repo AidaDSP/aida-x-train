@@ -171,6 +171,20 @@ def cmd_generate_dataset(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_generate_input(args: argparse.Namespace) -> int:
+    from .dataset.signals import generate_input_dataset
+
+    wav_path, csv_path = generate_input_dataset(
+        out_wav=args.out_wav,
+        out_csv=args.out_csv,
+        samplerate=args.samplerate,
+        include_breakup=args.include_breakup,
+    )
+    LOGGER.info("Generated excitation audio: %s", wav_path)
+    LOGGER.info("Generated region markers:   %s", csv_path)
+    return 0
+
+
 # ---------------------------------------------------------------------------
 
 
@@ -272,6 +286,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="axis names, e.g. --param-names param_vol param_gain"
     )
     gen.set_defaults(func=cmd_generate_dataset)
+
+    gen_input = subparsers.add_parser(
+        "generate-input",
+        help="generate excitation input audio WAV and Reaper CSV region markers",
+    )
+    gen_input.add_argument(
+        "--out-wav", default="input.wav", help="path to output WAV file (default: %(default)s)"
+    )
+    gen_input.add_argument(
+        "--out-csv", default="input.csv", help="path to output Reaper CSV regions file (default: %(default)s)"
+    )
+    gen_input.add_argument(
+        "--samplerate", type=int, default=48000, help="audio sample rate in Hz (default: %(default)s)"
+    )
+    gen_input.add_argument(
+        "--no-breakup",
+        dest="include_breakup",
+        action="store_false",
+        help="exclude Kapitonov edge-of-breakup sweeps",
+    )
+    gen_input.set_defaults(func=cmd_generate_input)
 
     return parser
 

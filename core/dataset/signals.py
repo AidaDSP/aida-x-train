@@ -17,6 +17,8 @@ SPDX-License-Identifier: MIT
 
 import os, shutil
 import csv
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple, Union
 import numpy as np
 from scipy import signal
 from scipy.signal import chirp
@@ -150,16 +152,66 @@ def generate_sine_wave(frequency, samplerate, duration_samples):
 
     return sine_wave
 
+def generate_input_dataset(
+    out_wav: Union[str, Path] = "input.wav",
+    out_csv: Union[str, Path] = "input.csv",
+    samplerate: int = 48000,
+    include_breakup: bool = True,
+    subtype: str = "PCM_24",
+) -> Tuple[str, str]:
+    """Generates an excitation input audio dataset in standard WAV format and
+    matching Reaper CSV region markers file.
+
+    The excitation waveform contains:
+    - Initial calibration silence and timing blips (for delay calibration)
+    - Multitone logarithmic sine sweeps and white noise bursts
+    - Optional Oleg Kapitonov edge-of-breakup test tones and sweeps (pow 2 amplitude modulated)
+    - Samplerate marker for rescaling in Reaper
+
+    Args:
+        out_wav: Destination .wav path.
+        out_csv: Destination Reaper .csv path.
+        samplerate: Audio sample rate in Hz (default 48000).
+        include_breakup: Whether to include Kapitonov edge-of-breakup calibration sweeps.
+        subtype: WAV PCM subtype (default 'PCM_24').
+
+    Returns:
+        Tuple of (out_wav, out_csv) paths.
+    """
+    meas_wave, meas_info = generate_measures_dataset(samplerate=samplerate)
+    combined_info = dict(meas_info)
+    combined_wave = meas_wave
+
+    if include_breakup:
+        breakup_wave, breakup_info = createTestFile_v1(samplerate=samplerate)
+        offset = len(combined_wave)
+        shifted_breakup_info = shift_info(breakup_info, shift=offset)
+        combined_info.update(shifted_breakup_info)
+        combined_wave = np.concatenate([combined_wave, breakup_wave]).astype(np.float32)
+
+    # Samplerate region marker so Reaper CSV can be rescaled across sample rates
+    combined_info["samplerate"] = (0, samplerate)
+
+    out_wav_path = Path(out_wav)
+    out_csv_path = Path(out_csv)
+    out_wav_path.parent.mkdir(parents=True, exist_ok=True)
+    out_csv_path.parent.mkdir(parents=True, exist_ok=True)
+
+    sf.write(str(out_wav_path), combined_wave, samplerate, subtype=subtype, format="WAV")
+    save_csv(str(out_csv_path), combined_info)
+
+    return str(out_wav_path), str(out_csv_path)
+
+
 def generate_dataset(experiment_name, num_params, num_samples, device_type, gain_type, genre_type, year, samplerate, is_real_hw):
     # Create the files and return their paths
     meas, info = generate_measures_dataset(samplerate=samplerate)
-    # @TODO: create the rest of the Dataset depending on the parameters, then concatenate with meas
     dataset = meas
     dir = os.path.join(os.path.dirname(__file__), "Audio/Dataset/" + experiment_name)
     if not os.path.exists(dir):
         os.makedirs(dir)
-    dst = os.path.join(os.path.dirname(__file__), "Audio/Dataset/" + experiment_name + "/" + "input.flac")
-    sf.write(dst, dataset, samplerate, subtype='PCM_24')
+    dst = os.path.join(os.path.dirname(__file__), "Audio/Dataset/" + experiment_name + "/" + "input.wav")
+    sf.write(dst, dataset, samplerate, subtype='PCM_24', format='WAV')
     csv = os.path.join(os.path.dirname(__file__), "Audio/Dataset/" + experiment_name + "/" + "input.csv")
     save_csv(csv, info)
     return [dst, csv]
