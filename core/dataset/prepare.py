@@ -83,6 +83,37 @@ def find_blip(signal: np.ndarray, samplerate: int = 48000) -> int:
     return int(found[0]) + scan_window.start
 
 
+# Number of samples added to every refined delay before the causality check.
+# The blip-based coarse estimate is accurate to a few samples; this margin
+# ensures the target always lags the input even if the estimate is slightly
+# optimistic.
+CAUSAL_MARGIN = 2
+
+
+def _detect_polarity(input_signal: np.ndarray, target_signal: np.ndarray,
+                     samplerate: int) -> int:
+    """Returns +1 if the amp preserves polarity, -1 if it inverts it.
+
+    For logging only — alignment does not depend on this value because
+    _refine_delay uses a polarity-blind proximity heuristic.
+
+    Reads the sign of the dominant peak within the first energy lobe of each
+    blip.  The first lobe ends at the first zero-crossing after the dominant
+    sample, isolating it from the rebound half-cycle.
+    """
+    def _first_lobe_sign(sig: np.ndarray, blip: int) -> int:
+        window = sig[blip : blip + 30]
+        dom    = int(np.argmax(np.abs(window)))
+        zc     = np.where(np.diff(np.sign(window[dom:])))[0]
+        end    = dom + zc[0] + 2 if len(zc) > 0 else 30
+        lobe   = window[:end]
+        return int(np.sign(lobe[np.argmax(np.abs(lobe))]))
+
+    blip_x = find_blip(input_signal, samplerate)
+    blip_y = find_blip(target_signal, samplerate)
+    return _first_lobe_sign(input_signal, blip_x) * _first_lobe_sign(target_signal, blip_y)
+
+
 def _refine_delay(
     input_signal: np.ndarray,
     target_signal: np.ndarray,
@@ -90,36 +121,50 @@ def _refine_delay(
     samplerate: int,
     radius_seconds: float = 0.02,
 ) -> int:
-    """Refines a delay estimate by cross-correlating real musical content.
+    """Refines a coarse blip-based delay by cross-correlating programme content.
 
-    Threshold crossing alone is not accurate enough: the blip reaches the
-    threshold after a different part of its rise in each signal, because the
-    device under test changes the attack. The resulting bias is tens of
-    samples and its sign matters enormously. If it overshoots, the target ends
-    up *leading* the input, and no causal model can fit a target that
-    anticipates its input - training then converges to roughly the
-    predict-nothing solution.
+    Threshold crossing on the blip alone is biased by tens of samples because
+    the device under test changes the attack shape.  Correlating a long window
+    of programme material measures the delay that matters for training.
 
-    Correlating a long stretch of programme material rather than the blip
-    alone measures the delay that actually matters: the one that best lines up
-    the signal the model has to reproduce.
+    The cross-correlation oscillates at the guitar signal's fundamental frequency.
+    For a phase-inverting amplifier the true alignment peak is negative, but its
+    positive rebound may be larger in amplitude — so neither argmax, argmin, nor
+    argmax(abs) reliably picks the correct peak on its own.
+
+    Proximity anchor: the coarse blip estimate is accurate to within a few samples
+    (the blip onset is causal and deterministic).  The positive and negative xcorr
+    peaks are separated by roughly one half-period of the guitar fundamental
+    (~88–264 samples at 44.1 kHz).  The correct peak must therefore be the one
+    whose signed delta from coarse is smallest in absolute value.
     """
     from scipy.signal import correlate
 
     window = min(int(10.0 * samplerate), len(input_signal) // 4)
-    start = max(find_blip(input_signal, samplerate) + samplerate, len(input_signal) // 8)
+    start  = max(find_blip(input_signal, samplerate) + samplerate,
+                 len(input_signal) // 8)
     radius = max(64, int(radius_seconds * samplerate))
 
-    low, high = start + coarse - radius, start + coarse + window + radius
+    low  = start + coarse - radius
+    high = start + coarse + window + radius
     if window <= 0 or low < 0 or high > len(target_signal):
-        LOGGER.warning("  not enough signal to refine the delay; using %d", coarse)
+        LOGGER.warning("  not enough signal to refine delay; using coarse %d", coarse)
         return coarse
 
-    reference = input_signal[start : start + window]
     correlation = correlate(
-        target_signal[low:high], reference, mode="valid", method="fft"
+        target_signal[low:high],
+        input_signal[start : start + window],
+        mode="valid",
+        method="fft",
     )
-    return coarse + int(correlation.argmax()) - radius
+
+    # Delta of the strongest positive and negative peaks relative to coarse.
+    delta_pos = int(correlation.argmax())     - radius
+    delta_neg = int((-correlation).argmax())  - radius
+
+    # Pick whichever candidate is closer to the coarse blip estimate.
+    delta = delta_pos if abs(delta_pos) <= abs(delta_neg) else delta_neg
+    return coarse + delta
 
 
 def align(
@@ -135,28 +180,39 @@ def align(
     delay, which it cannot do beyond its receptive field.
     """
     coarse = find_blip(target_signal, samplerate) - find_blip(input_signal, samplerate)
-    delay = _refine_delay(input_signal, target_signal, coarse, samplerate)
+    polarity = _detect_polarity(input_signal, target_signal, samplerate)
+    polarity_str = "non-inverting" if polarity >= 0 else "inverting"
+    refined = _refine_delay(input_signal, target_signal, coarse, samplerate)
 
-    if delay != coarse:
+    if refined != coarse:
         LOGGER.info(
-            "  delay %d samples (%.2f ms), refined from %d by cross-correlation",
-            delay,
-            1000.0 * delay / samplerate,
+            "  delay %d samples (%.2f ms), refined from blip coarse %d [%s]",
+            refined,
+            1000.0 * refined / samplerate,
             coarse,
+            polarity_str,
         )
     else:
-        LOGGER.info("  delay %d samples (%.2f ms)", delay, 1000.0 * delay / samplerate)
+        LOGGER.info(
+            "  delay %d samples (%.2f ms) [%s]",
+            refined,
+            1000.0 * refined / samplerate,
+            polarity_str,
+        )
 
-    delay -= offset
+    # Apply the causal margin before the user offset so that the target always
+    # lags the input by at least CAUSAL_MARGIN samples.
+    delay = refined + CAUSAL_MARGIN - offset
 
     if delay < 0:
         # The target cannot genuinely precede the input: a real device is
-        # causal. A negative estimate means the alignment is wrong, and
-        # shifting by it would ask the model to predict the future.
+        # causal. A negative value here means the recording pair is mismatched
+        # or the blip is absent; the model cannot be trained on acausal data.
         raise PrepareError(
-            f"estimated delay is negative ({delay} samples), which would make "
-            "the target precede the input; check that the recordings are a "
-            "matching pair and that both contain the alignment blip"
+            f"estimated delay is negative ({delay} samples after causal margin "
+            f"of {CAUSAL_MARGIN}), which would make the target precede the input; "
+            "check that the recordings are a matching pair and both contain the "
+            "alignment blip"
         )
 
     if delay == 0:
