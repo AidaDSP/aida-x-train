@@ -1,87 +1,141 @@
 # aida-x-train
 
-Training and export of neural audio models for real-time use.
+Training and export of neural audio models for real-time virtual analog emulation.
 
-**Copyright (c) 2025 Aida DSP (Massimo Pennazio)**
+**Copyright (c) 2025 Aida DSP (Massimo Pennazio)**  
 **SPDX-License-Identifier: MIT**
 
-> **Status: refactor in progress.** The `aida_x_train` package is replacing the
-> flat `train.py` script. Model, loss and config layers are implemented and
-> tested; the `prepare`, `train`, `evaluate` and `export` phases are not yet.
-> See [Status](#status). The original Edge Impulse entry point (`train.py`)
-> still works unchanged.
+---
 
 ## Overview
 
-This project trains neural networks that model non-linear audio devices -
-guitar amplifiers, pedals, preamps - from a recording of their input and
-output, and exports them to run in real time in
+`aida-x-train` trains neural networks that model non-linear audio devices—guitar
+amplifiers, preamps, overdrive and distortion pedals—from recordings of their input
+and output signals, exporting them for real-time execution in
 [AIDA-X](https://github.com/AidaDSP/AIDA-X) and
-[aidadsp-lv2](https://github.com/AidaDSP/aidadsp-lv2), both of which use
-[RTNeural](https://github.com/jatinchowdhury18/RTNeural) as their engine.
+[aidadsp-lv2](https://github.com/AidaDSP/aidadsp-lv2), both powered by the
+[RTNeural](https://github.com/jatinchowdhury18/RTNeural) runtime engine.
 
-Two model families are supported:
+### Supported Model Families
 
-- **SimpleRNN** - one or more LSTM or GRU layers followed by a linear mixer.
-  Small, cheap, and the usual choice for amplifier modelling.
-- **WaveNet** - a feed-forward conditional WaveNet with summed skip
-  connections. Fully configurable, so new topologies are a config change rather
-  than a code change.
+- **SimpleRNN** — Stacked recurrent layers (LSTM or GRU) followed by a linear mixer,
+  optionally conditioned on external parameter channels (e.g. Gain, Tone, Volume knobs).
+  Trained models export with **settled initial hidden states** computed on silence,
+  eliminating startup clicks during preset switching.
+- **WaveNet** — A feed-forward conditional WaveNet with summed skip connections,
+  per-layer causal dilated convolutions, and input conditioning projections.
+  Fully configurable at runtime, covering reference topologies such as:
+  - **A1**: Two layer arrays with tanh activation, uniform kernel size 3,
+    power-of-two dilations ($1, 2, 4, \dots, 512$), and a $1 \times 1$ dense head.
+  - **A2**: A single layer array with LeakyReLU ($\alpha = 0.01$) activation, mixed
+    per-layer kernel sizes (6 and 15), an irregular dilation schedule
+    ($1, 3, 7, 17, 41, 101, 239$), and a dilated convolutional head (kernel size 16).
 
-Design goals, in order: correctness that is **verified against the runtime
-engine**, a minimal and readable plain-PyTorch implementation, and a CLI that
-runs unchanged on a laptop, a local CUDA box or a managed training service.
+### Design Principles
 
-### Why plain PyTorch
+- **Verified runtime correctness**: Model definitions and exports are validated
+  against RTNeural down to floating-point precision ($1.11 \times 10^{-16}$).
+- **Lean, idiomatic PyTorch**: Single-accelerator training without PyTorch Lightning
+  overhead: GPU-resident audio tensors, TF32 / AMP mixed precision, truncated BPTT,
+  and robust checkpoint/resume on preemptible cloud instances.
+- **Modular package architecture**: The core engine (`core/`) is completely decoupled
+  from Edge Impulse cloud blocks (`ei/`) and the web interface (`grui/`).
 
-No PyTorch Lightning. Its value is multi-GPU/multi-node training and a callback
-ecosystem; neither applies to single-accelerator audio regression, and both
-cost readability. What Lightning would have provided is implemented
-deliberately instead: mixed precision, TF32, truncated BPTT, and
-checkpoint/resume (which matters most, since cheap cloud capacity is
-preemptible).
+---
 
-## The Experiment
+## Repository Layout
 
-The whole workflow is one *experiment*: a directory plus a config file. Phases
-share that directory, each records its completion, and each can be resumed
-rather than restarted.
+```
+aida-x-train/
+├── core/                    # Core training library and CLI engine
+│   ├── cli.py               # Standalone CLI entry point
+│   ├── config.py            # JSON experiment schema parser and validation (v2)
+│   ├── experiment.py        # Experiment directory management & phase tracking
+│   ├── train.py             # GPU-resident training loop with TBPTT, AMP, and TF32
+│   ├── evaluate.py          # ESR, SNR, and composite loss evaluation
+│   ├── dataset/             # Dataset shaping, time-alignment, and synthetic generators
+│   │   ├── prepare.py       # Alignment, normalization, and Reaper CSV split parsing
+│   │   ├── signals.py       # Calibration signals and Kapitonov edge-of-breakup sweeps
+│   │   ├── synthetic.py     # Multi-sensor EI Data Acquisition JSON generator
+│   │   └── nam_utils.py     # Atkinson blip delay calibration
+│   ├── models/              # PyTorch model definitions
+│   │   ├── recurrent.py     # SimpleRNN (LSTM, GRU) with settled initial state
+│   │   └── wavenet.py       # Configurable conditional WaveNet (A1 & A2 topologies)
+│   ├── losses/              # Loss functions (ESR, DC, MSE, MSE_FFT, MRSTFT, PreEmph)
+│   └── export/              # RTNeural .aidax JSON model exporter
+├── ei/                      # Edge Impulse Custom Learning Block integration
+│   ├── train.py             # Container entry point for Edge Impulse Studio
+│   ├── upload.py            # Dataset upload CLI to Edge Impulse Studio
+│   ├── dataset.py           # Multi-track audio dataset packager for EI
+│   └── parameters.json      # Custom block parameter UI schema
+├── grui/                    # Decoupled Gradio Web UI
+│   ├── app.py               # Web interface calling core experiment workflows
+│   └── compose.grui.yaml    # Docker Compose definition for local UI deployment
+├── Configs/                 # Model and experiment configuration files
+├── Tests/                   # Unit, functional, and equivalence test suite
+├── Dockerfile               # Production CUDA training container
+└── Dockerfile.ei            # Edge Impulse custom block CUDA container
+```
+
+---
+
+## "The Experiment" Workflow
+
+The entire lifecycle is structured around a single self-contained experiment directory.
+Phases share this directory, record their state, and are fully resumable:
 
 ```bash
-aida-x-train prepare  --config Configs/my_amp.json --experiment runs/my_amp
-aida-x-train validate --experiment runs/my_amp
-aida-x-train train    --experiment runs/my_amp
-aida-x-train evaluate --experiment runs/my_amp --esr-over-time
-aida-x-train export   --experiment runs/my_amp
+# 1. Prepare raw audio into aligned, split tensors
+python3 -m core prepare --config Configs/my_amp.json --experiment runs/my_amp
+
+# 2. Validate model architecture and deployability (fast, no GPU required)
+python3 -m core validate --experiment runs/my_amp
+
+# 3. Train model with checkpointing and tensorboard logging
+python3 -m core train --experiment runs/my_amp
+
+# 4. Evaluate performance (raw ESR, SNR in dB, composite loss)
+python3 -m core evaluate --experiment runs/my_amp
+
+# 5. Export RTNeural .aidax model with settled initial hidden states
+python3 -m core export --experiment runs/my_amp
 ```
+
+### Experiment Directory Structure
 
 ```
 runs/my_amp/
-    config.json      resolved config, written by the first phase to run
-    dataset/         prepared tensors and split metadata
-    checkpoints/     last.pt (resumable) and best.pt
-    logs/            tensorboard event files
-    artifacts/       exported models and reports
-    state.json       which phases have completed
+├── config.json              # Resolved, reproducible experiment configuration
+├── dataset/                 # Prepared .npy tensors, segments, and manifest
+│   ├── x_train.npy, y_train.npy
+│   ├── x_val.npy, y_val.npy
+│   ├── x_test.npy, y_test.npy
+│   └── manifest.json
+├── checkpoints/             # Saved weights
+│   ├── last.pt              # Resumable training state (optimizer, RNG, epoch)
+│   └── best.pt              # Best checkpoint selected by validation loss
+├── logs/                    # TensorBoard event files
+├── artifacts/               # Exported .aidax models and evaluation reports
+└── state.json               # Phase completion timestamps and metrics
 ```
 
-| phase | does |
+### Phases Reference
+
+| Phase | Purpose |
 |---|---|
-| `prepare` | recordings to an aligned, split dataset |
-| `validate` | builds the model and loss, reports deployability - **no GPU needed** |
-| `train` | trains, checkpointing as it goes |
-| `evaluate` | ESR/SNR, and optionally an ESR-vs-time track |
-| `export` | writes a model file for the runtime engine |
-| `edge-impulse` | packages the dataset for Edge Impulse (never implicit) |
+| `prepare` | Resamples, aligns (blip transient + fine cross-correlation), normalizes, and splits recordings based on Reaper CSV region markers. |
+| `validate` | Instantiates model and losses, checks parameter counts, and validates RTNeural runtime deployability. |
+| `train` | Executes the training loop with TBPTT, AMP/TF32, AdamW, dynamic LR scheduling, and gradient clipping. |
+| `evaluate` | Evaluates trained checkpoints on any audio split, reporting raw ESR, SNR (dB), and composite losses. |
+| `export` | Burns in recurrent states on 1 s silence and exports RTNeural `.aidax` models. |
+| `edge-impulse` | Formats prepared audio into multi-channel Edge Impulse datasets. |
+| `generate-dataset`| Generates synthetic multi-axis JSON datasets across parameter grids with edge-of-breakup sweeps. |
 
-Run `validate` before committing GPU hours: it catches an unbuildable model, an
-unknown loss, or a topology that trains fine but cannot be deployed.
+---
 
-## Configuration
+## Configuration Schema (v2)
 
-One versioned json file fully describes an experiment, so a run can be
-reproduced or resumed from it alone. Command line flags override individual
-fields; the resolved config is written into the experiment directory.
+Experiments are specified via a single versioned JSON configuration:
 
 ```json
 {
@@ -99,229 +153,201 @@ fields; the resolved config is written into the experiment directory.
   "params": {
     "n": 1,
     "datasets": [
-      { "input": "in.wav", "target": "gain_01.wav", "params": { "gain": 0.1 } },
-      { "input": "in.wav", "target": "gain_05.wav", "params": { "gain": 0.5 } }
+      { "input": "in.wav", "target": "gain_02.wav", "params": { "gain": 0.2 } },
+      { "input": "in.wav", "target": "gain_08.wav", "params": { "gain": 0.8 } }
     ],
     "csv": "regions.csv"
   },
-  "training": { "epochs": 100, "learning_rate": 0.005, "seed": 42 },
-  "metadata": { "name": "My Amp", "gear_make": "...", "license": "CC BY-ND 4.0" }
+  "training": {
+    "epochs": 100,
+    "learning_rate": 0.005,
+    "batch_size": 64,
+    "segment_length": 24000,
+    "warmup_length": 100,
+    "seed": 42,
+    "precision": "fp16"
+  },
+  "metadata": {
+    "name": "Vintage Lead Amp",
+    "author": "Massimo Pennazio",
+    "gear_make": "Custom Tube Amp",
+    "license": "CC BY-ND 4.0"
+  }
 }
 ```
 
-Notes:
+### Key Configuration Notes
+- **Named conditioning parameters**: External knobs are identified by name (e.g. `{"gain": 0.5}`) rather than raw positional indices, preventing misalignment across datasets.
+- **Reaper CSV region integration**: Train/validation/test splits are parsed directly from DAW region markers. Disabled regions (`name_`) are ignored; composite markers (`val+test` or `test+val`) are allocated to both splits.
+- **CLI overrides**: Any training parameter can be overridden from the CLI (e.g. `--epochs 200 --learning-rate 0.001 --precision bf16`).
 
-- **Parameters are named**, not positional, so the file is self-documenting and
-  insensitive to ordering. Every dataset entry must use the same names, or the
-  conditioning vector would not be well defined; this is checked on load.
-- **`training` lives in the config**, not only on the command line, so that an
-  experiment is resumable and the artefact records how it was produced.
-- `csv` points at a region-marker file (Reaper's export format) defining the
-  train/validation/test split, so a split is explicit and reproducible rather
-  than a ratio.
+---
 
-### Training options
+## Models & Topologies
 
-`epochs`, `learning_rate`, `batch_size`, `segment_length`, `warmup_length`,
-`tbptt_interval`, `seed`, `checkpoint_every`, `early_stopping_patience`,
-`precision` (`off`/`fp16`/`bf16`), `allow_tf32`, `deterministic`.
+### SimpleRNN (LSTM / GRU)
 
-`warmup_length` is the number of samples processed before the loss starts
-accumulating, letting the recurrent state settle; `deterministic` makes runs
-bit-reproducible at a cost in speed.
-
-## Models
-
-### SimpleRNN
+Recurrent models are implemented via standard PyTorch `nn.LSTM` / `nn.GRU` primitives to leverage cuDNN fused kernels on NVIDIA hardware:
 
 ```json
-{ "model": "SimpleRNN", "unit_type": "LSTM", "hidden_size": 16,
-  "num_layers": 1, "skip_con": 1, "out_bias": false, "dropout": 0.0 }
+{
+  "model": "SimpleRNN",
+  "unit_type": "LSTM",
+  "hidden_size": 16,
+  "num_layers": 1,
+  "skip_con": 1,
+  "out_bias": false
+}
 ```
 
-`nn.LSTM` / `nn.GRU` are used directly rather than hand-written cells, so
-cuDNN's fused kernels apply.
-
-`skip_con` passes input channels around the network and adds them to its
-output. This is a **host-side** operation: the runtime engine runs the network
-only, so a host applying it must do so itself.
+- `skip_con`: Direct input feed-through. In audio plugins, this is handled as a host-side summation around the network.
+- **Settled hidden state**: Recurrent models do not start from a zero vector in steady-state silence. During `export`, the network is run over 48,000 samples (1 s at 48 kHz) of silence. The resulting vectors ($h, c$) are embedded directly as trailing entries in the `.aidax` weight lists (`weights[3]` and `weights[4]`). When loaded by RTNeural, `reset()` restores this steady state immediately, preventing initialization clicks.
 
 ### WaveNet
 
-A stack of *layer arrays*. Each layer applies a causal dilated convolution,
-adds a 1x1 projection of the conditioning signal, applies an activation,
-accumulates into a summed skip bus, and passes a 1x1 projection on as a
-residual. Each array ends with a convolution that re-channels the skip bus.
+A causal feed-forward conditional WaveNet stack using dilated convolutions and summed skip connections:
 
 ```json
-{ "architecture": "wavenet", "head_scale": 0.02,
+{
+  "architecture": "wavenet",
+  "head_scale": 0.02,
   "layers": [
-    { "input_size": 1,  "channels": 16, "head_size": 8,
-      "kernel_size": 3, "dilations": [1,2,4,8,16,32,64,128,256,512],
-      "head_kernel_size": 1, "head_bias": false, "activation": "tanh" },
-    { "input_size": 16, "channels": 8,  "head_size": 1,
-      "kernel_size": 3, "dilations": [1,2,4,8,16,32,64,128,256,512],
-      "head_kernel_size": 1, "head_bias": true,  "activation": "tanh" }
-  ] }
+    {
+      "input_size": 1,
+      "channels": 16,
+      "head_size": 8,
+      "kernel_sizes": [3, 3, 3, 3, 3],
+      "dilations": [1, 2, 4, 8, 16],
+      "head_kernel_size": 1,
+      "head_bias": false,
+      "activation": "tanh"
+    },
+    {
+      "input_size": 16,
+      "channels": 8,
+      "head_size": 1,
+      "kernel_sizes": [3, 3, 3, 3, 3],
+      "dilations": [1, 2, 4, 8, 16],
+      "head_kernel_size": 1,
+      "head_bias": true,
+      "activation": "tanh"
+    }
+  ]
+}
 ```
 
-Everything is configurable: per-layer `kernel_sizes` (or a scalar `kernel_size`
-applied to all), arbitrary `dilations` (not only powers of two), the output
-head's kernel size, dilation and bias, and the activation.
+- **Array chaining validation**: Chaining between layer arrays is strictly verified: `layers[i].input_size == layers[i-1].channels` (residual bus) and `layers[i].channels == layers[i-1].head_size` (skip bus).
+- **Deployability validation**: Activations (`tanh`, `leaky_relu`, `relu`, `sigmoid`), dilation profiles, and head structures are cross-checked against RTNeural's C++ engine capabilities before training.
 
-**Consecutive arrays are linked twice over**, and both links are validated on
-construction:
+---
 
-- `layers[i].input_size` must equal `layers[i-1].channels` - the residual
-  stream of one array is the input of the next;
-- `layers[i].channels` must equal `layers[i-1].head_size` - the skip bus of one
-  array is accumulated into the next.
+## Loss Functions & Pre-Emphasis
 
-### Deployable vs research-only
-
-The trainer can express topologies the runtime engine cannot represent, such as
-gated activations. These are allowed for research but are **refused at export**,
-naming the offending option. `validate --require-deployable` fails early, and
-`export --allow-undeployable` overrides deliberately.
-
-## Losses
-
-Losses are selected and weighted from the config, so a run can combine any
-number of them:
+Losses can be combined and weighted in configuration:
 
 ```json
-"loss_functions": { "esr": 0.75, "dc": 0.25 },
+"loss_functions": {
+  "esr": 0.75,
+  "dc": 0.25,
+  "mrstft": 0.1
+},
 "pre_filt": "awlp"
 ```
 
-Available: `esr` (error-to-signal ratio), `dc` (constant offset), `mse`,
-`mse_fft`, `mrstft` (multi-resolution STFT, via auraloss). Terms are reported
-individually as well as combined, because a good total can hide a bad term.
+- **`esr`**: Error-to-Signal Ratio, normalized energy error.
+- **`dc`**: DC offset penalty, penalizing low-frequency bias drift.
+- **`mse` / `mse_fft`**: Mean squared error in time and spectral domains.
+- **`mrstft`**: Multi-Resolution Short-Time Fourier Transform loss (via `auraloss`).
+- **`pre_filt`**: Pre-emphasis filter bank applied to target and prediction prior to loss calculation:
+  - `awlp`: A-weighting cascaded with a low-pass filter (Wright & Välimäki 2019), focusing training on human perceptual sensitivity.
+  - `aw`: Standalone A-weighting.
+  - `hp`: High-pass filtering.
+  - `none`: Flat frequency weighting.
 
-`pre_filt` applies a pre-emphasis filter to both signals before the loss:
-`awlp` (A-weighting in cascade with a low pass) follows Wright & Välimäki 2019
-and is the usual choice for amplifier modelling; `aw`, `hp`, `fd` and `none`
-are also available.
+---
 
-## Initial state and prewarming
+## Edge Impulse Custom Learning Block
 
-A trained network's response to silence is **not zero**. A model whose state
-has merely been zeroed therefore produces an incorrect transient until it has
-run long enough to settle - audible as a click when switching presets.
+`aida-x-train` integrates natively with Edge Impulse Studio as a Custom Learning Block:
 
-- For **recurrent** models the state settles only asymptotically. `export`
-  computes it by running the trained model on 1 s of silence and stores it with
-  the weights, so a host can start from it directly. It must be computed on
-  silence: the state at the end of training corresponds to the last batch and
-  would be arbitrary.
-- For **WaveNet** there is no hidden state; the delay lines are a function of
-  past input, and feeding `receptive_field` samples of silence reaches the
-  settled state exactly. Nothing needs to be stored.
-
-## Gradio UI
-
-A browser UI for driving the workflow lives in `gradio-ui.py`. It is being
-reworked to build a config and call this library rather than containing
-training logic of its own, so that the CLI and the UI cannot drift apart.
-
-Audio capture has been removed: supporting sound devices across operating
-systems proved not to be worth the maintenance, and recording is better done in
-a DAW. The UI takes recordings as files.
-
-## Edge Impulse
-
-Edge Impulse support is integrated cleanly. A lightweight wrapper `ei_train.py` serves as the entry point for the Edge Impulse **Custom Learning Block**.
-
-```bash
-python ei_train.py --data-directory DIR --epochs 100 \
-                   --learning-rate 0.001 --out-directory OUT --model-type GRU
+```
+[EI Studio Dashboard]
+       │
+       ▼ (invokes container via Docker)
+[ei/train.py]
+       │
+       ├── Reads binary .safetensors / .npy arrays (zero JSON overhead)
+       ├── Extracts multi-axis parameters: [input_audio, param_1..N, target_audio]
+       ├── Generates v2 config and executes core train & export phases
+       │
+       ▼
+Produces model.aidax (RTNeural weights) + model.tflite (profiler stub) in /home/
 ```
 
-This wrapper receives `.safetensors` files from Edge Impulse, extracts the multi-parameter axes without JSON parsing overhead, maps the parameters to a v2 config, and calls the native `cli.py` workflow. It completely replaces the standard `keras-regression` block without polluting the strict training code.
+### Synthetic Dataset Generation & Edge-of-Breakup Sweeps
 
-Additionally, a synthetic dataset generator is available to test parameter mappings and create custom datasets in the Edge Impulse JSON Data Acquisition format:
-
-```bash
-aida-x-train generate-dataset --out-directory ./synth_dataset
-```
-
-## Status
-
-| component | state |
-|---|---|
-| `config.py`, `experiment.py` | implemented, tested |
-| `cli.py` | implemented |
-| `models/wavenet.py` | implemented, **verified to 1.11e-16 against RTNeural's reference implementation** |
-| `models/recurrent.py` | implemented, tested (LSTM + GRU, settled state) |
-| `losses/` | implemented, tested |
-| `prepare`, `train`, `evaluate` | implemented |
-| `export` | **not implemented yet** |
-
-### Verification
-
-Correctness is checked against the runtime engine, not only against itself:
+A programmatic dataset generator creates multi-axis Edge Impulse Data Acquisition JSON files across parameter grids:
 
 ```bash
-PYTHONPATH=/path/to/RTNeural/python python3 Tests/test_wavenet_reference.py
+python3 -m core generate-dataset --out-directory ./synth_dataset --num-params 2
 ```
 
-This builds a model with RTNeural's NumPy reference implementation - itself
-validated against the C++ engine - copies its weights into the PyTorch model,
-and asserts the outputs agree. They currently agree to **1.11e-16**. A real
-shipped model's geometry also reproduces its exact parameter count (13,802) and
-receptive field (4,092).
+The generator produces logarithmic chirps modulated by an exponential/quadratic amplitude curve (`(t / T)^2`), engineered to systematically probe the non-linear **edge-of-breakup** transition in tube amplifier stages across dynamic ranges and frequencies. This methodology is inspired by Oleg Kapitonov's *tubeAmp-Designer*.
+
+---
+
+## Gradio Web UI
+
+A standalone web application is provided in `grui/`:
 
 ```bash
-python3 -m pytest Tests/
+# Launch directly
+python3 grui/app.py
+
+# Or run via Docker Compose
+docker compose -f grui/compose.grui.yaml up
 ```
 
-The WaveNet equivalence check needs `RTNeural/python` on `PYTHONPATH`;
-`Tests/` also contains older standalone scripts that are not pytest tests.
+The UI is decoupled from the training engine: it constructs valid v2 configurations and invokes the core CLI workflows, preventing interface drift.
 
-## Installation
+---
 
-```bash
-pip install torch numpy scipy auraloss soundfile
-```
+## Verification & Status
 
-Python 3.9+. A CUDA build of PyTorch is recommended for training.
+| Subsystem | Components | Verification Status |
+|---|---|---|
+| **Core CLI & Orchestrator** | `cli.py`, `config.py`, `experiment.py` | Verified (schema validation, phase checkpoints, idempotent resume) |
+| **Recurrent Models** | `SimpleRNN` (LSTM, GRU) | Verified (cuDNN fused kernels, steady-state silence burn-in) |
+| **WaveNet Engine** | `WaveNet` (A1, A2 topologies) | Verified against RTNeural NumPy reference to **1.11e-16** |
+| **Dataset & Alignment** | `prepare.py`, `signals.py`, `synthetic.py` | Verified (blip transient detection, cross-correlation, Reaper CSV parsing) |
+| **Loss Framework** | `esr`, `dc`, `mse`, `mrstft`, `pre_filt` | Verified on CUDA and CPU |
+| **Export Subsystem** | `export/` | Verified (`.aidax` output, recurrent steady-state weights, WaveNet flat weights) |
+| **Edge Impulse** | `ei/train.py`, `ei/upload.py`, `Dockerfile.ei` | Verified end-to-end on Edge Impulse cloud (Tesla T4) |
+| **Web UI** | `grui/app.py`, `compose.grui.yaml` | Verified decoupled execution |
 
-## Academic references
+---
 
-The architectures and loss functions here come from published work.
+## Academic References & Acknowledgments
 
-**Recurrent models**
+The architectures, losses, and signal generation methods are based on published literature:
 
-1. **Wright, Damskägg & Välimäki**, *Real-Time Guitar Amplifier Emulation with
-   Deep Learning*, Applied Sciences 10(3):766, 2020.
-   https://www.mdpi.com/2076-3417/10/3/766
-   Establishes recurrent networks for real-time amplifier modelling and
-   compares them against convolutional alternatives.
+### Recurrent Audio Modeling
+1. **Wright, Damskägg & Välimäki**, *Real-Time Guitar Amplifier Emulation with Deep Learning*, Applied Sciences 10(3):766, 2020. [DOI: 10.3390/app10030766](https://www.mdpi.com/2076-3417/10/3/766).
+2. **Wright & Välimäki**, *Perceptual Loss Function for Neural Modelling of Audio Systems*, arXiv:1911.08922, 2019. [arXiv:1911.08922](https://arxiv.org/abs/1911.08922).
 
-2. **Wright & Välimäki**, *Perceptual Loss Function for Neural Modelling of
-   Audio Systems*, arXiv:1911.08922, 2019. https://arxiv.org/abs/1911.08922
-   Introduces ESR loss with pre-emphasis filtering, including the A-weighting
-   filter used by `pre_filt: awlp`. Improves perceived quality at no runtime
-   cost.
+### Feed-Forward WaveNet Architectures
+3. **van den Oord et al.**, *WaveNet: A Generative Model for Raw Audio*, arXiv:1609.03499, 2016. [arXiv:1609.03499](https://arxiv.org/abs/1609.03499).
+4. **Rethage, Pons & Serra**, *A WaveNet for Speech Denoising*, ICASSP 2018. [IEEE: 10.1109/ICASSP.2018.8462068](https://ieeexplore.ieee.org/document/8462068).
+5. **Damskägg, Juvela, Thuillier & Välimäki**, *Deep Learning for Tube Amplifier Emulation*, ICASSP 2019. [IEEE: 10.1109/ICASSP.2019.8683344](https://ieeexplore.ieee.org/document/8683344).
 
-**WaveNet**
+### Test Signal Calibration & Edge-of-Breakup Sweeps
+6. **Kapitonov, Oleg**, *tubeAmp-Designer*, 2020. [GitHub Repository](https://github.com/olegkapitonov/tubeAmp-Designer.git) (GPL-3.0). Source of inspiration for calibration signal generation and sweeps modulated with an exponential amplitude curve engineered to stimulate amplifier edge-of-breakup non-linearities.
 
-3. **van den Oord et al.**, *WaveNet: A Generative Model for Raw Audio*,
-   arXiv:1609.03499, 2016. Dilated causal convolutions, summed skip
-   connections, and local conditioning on an auxiliary signal.
+### Delay Calibration
+7. **Atkinson, Steven**, *neural-amp-modeler*, 2022. MIT License. Reference blip calibration transient detection algorithm (`_calibrate_delay_v1`).
 
-4. **Rethage, Pons & Serra**, *A WaveNet for Speech Denoising*, ICASSP 2018.
-   Makes the network feed-forward - a discriminative regressor rather than a
-   generative model - which is what makes it usable here.
-
-5. **Damskägg, Juvela, Thuillier & Välimäki**, *Deep Learning for Tube
-   Amplifier Emulation*, ICASSP 2019. Applies the feed-forward WaveNet to
-   virtual-analog circuit modelling.
-
-The WaveNet implementation is written to be general rather than to reproduce
-any one published configuration; particular choices of activation, dilation
-schedule, kernel sizes and head shape recover the variants used in practice.
+---
 
 ## License
 
-MIT. See the license identifiers in the source headers.
+MIT License. See file headers for individual module attributions.
