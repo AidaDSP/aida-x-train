@@ -13,13 +13,10 @@ the category (training/testing) from the filename suffix:
     *_train.json  → training
     *_test.json   → testing
 
-The EI ingestion endpoint is reached via the normal network path.
-If you are working inside the workspace container (which blocks
-studio.edgeimpulse.com), run through the ssh firmino proxy:
+Usage:
 
-    ssh firmino 'EI_STUDIO_API_KEY=<key> python3 \
-        /path/to/aida-x-train/ei/upload.py \
-        --dataset-dir /path/to/files'
+    export EI_STUDIO_API_KEY=<key>
+    python3 ei/upload.py --dataset-dir /path/to/files --project-id <id>
 
 Copyright (c) 2025 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
