@@ -1,0 +1,23 @@
+# Ignore everything in the Dataset directory
+Dataset/*
+
+# Except the bash script
+!Dataset/*.sh
+
+# Ignore pycache
+__pycache__
+
+# Ignore rknn files
+*.rknn
+
+# Ignore model files
+*.onnx
+*.pt
+
+# Audio recordings and prepared datasets. These are large and often licensed
+# per-capture, so they are kept outside version control.
+.recordings/
+recordings/
+*.wav
+*.npy
+runs/

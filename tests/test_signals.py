@@ -1,0 +1,13 @@
+import os, shutil, sys
+sys.path.append(os.path.join(os.path.dirname(__file__), "../"))
+
+import numpy as np
+import soundfile as sf
+
+from generate import generate_measures_dataset, save_csv
+
+waveform, info = generate_measures_dataset(samplerate=48000)
+print(info)
+
+sf.write('input1.flac', waveform, 48000, subtype='PCM_24')
+save_csv('input1.csv', info)

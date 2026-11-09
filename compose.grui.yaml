@@ -1,0 +1,15 @@
+version: "3.8"
+services:
+  gradio-ui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: gradio-ui
+    user: 1000:29
+    environment:
+      - 'JUPYTER_TOKEN=aidadsp'
+    volumes:
+      - ./:/workdir
+    ports:
+      - 80:7860
+      - 6006:6006

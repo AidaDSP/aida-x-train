@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Phase: train.
+
+Plain PyTorch, with the pieces a framework would otherwise provide written
+explicitly:
+
+  - the dataset is held on the GPU. Audio datasets are small (half an hour of
+    mono 48 kHz float32 is about 350 MB) and keeping them resident removes
+    host-to-device copies from the inner loop entirely, which matters more for
+    these models than anything else on this list.
+  - TF32 and optional mixed precision.
+  - truncated backpropagation through time for recurrent models, with an
+    explicit warm-up during which the loss is not accumulated, so the model is
+    not penalised for its initial transient.
+  - checkpoint and resume, saved every epoch, because training is often run on
+    preemptible machines.
+
+Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+SPDX-License-Identifier: MIT
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import random
+import time
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+import numpy as np
+import torch
+
+from . import losses, models
+
+LOGGER = logging.getLogger("core")
+
+
+def seed_everything(seed: int, deterministic: bool = False) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    if deterministic:
+        # Costs speed; only worth it when bit-identical runs are needed.
+        torch.use_deterministic_algorithms(True, warn_only=True)
+        torch.backends.cudnn.benchmark = False
+    else:
+        torch.backends.cudnn.benchmark = True
+
+
+def _load_split(dataset_dir: Path, split: str, device: torch.device):
+    x_path = dataset_dir / f"x_{split}.npy"
+    y_path = dataset_dir / f"y_{split}.npy"
+    if not x_path.is_file():
+        return None, None
+
+    x = torch.from_numpy(np.load(x_path)).to(device)
+    y = torch.from_numpy(np.load(y_path)).to(device)
+    return x, y
+
+
+def _segment(x: torch.Tensor, y: torch.Tensor, length: int, pieces=None):
+    """Chops a recording into equal segments: (seq_len, batch, channels).
+
+    `pieces` gives the lengths of the contiguous stretches of audio that were
+    concatenated to build the split. Segments are cut inside a piece and never
+    across a join: at a join the target is still decaying from audio that is no
+    longer present in the input, so a segment spanning one asks the model to
+    reproduce something it cannot see. With a distorting amplifier at high gain
+    that decay can last a long time.
+
+    Captures should use regions of about half a second to a second for the same
+    reason - long enough to be useful, short enough that bleed between adjacent
+    regions stays small.
+    """
+    if not pieces:
+        pieces = [x.shape[0]]
+
+    xs, ys, dropped = [], [], 0
+    offset = 0
+    for size in pieces:
+        count = size // length
+        if count == 0:
+            dropped += size
+        else:
+            end = offset + count * length
+            xs.append(x[offset:end].reshape(count, length, -1))
+            ys.append(y[offset:end].reshape(count, length, -1))
+        offset += size
+
+    if not xs:
+        raise ValueError(
+            f"no piece of the split is as long as one segment ({length} samples); "
+            "reduce training.segment_length"
+        )
+    if dropped:
+        LOGGER.warning(
+            "  %d sample(s) dropped: pieces shorter than one segment of %d",
+            dropped,
+            length,
+        )
+
+    x = torch.cat(xs, dim=0).permute(1, 0, 2).contiguous()
+    y = torch.cat(ys, dim=0).permute(1, 0, 2).contiguous()
+    return x, y
+
+
+def _autocast(precision: str, device: torch.device):
+    if precision == "off" or device.type != "cuda":
+        return torch.autocast(device_type="cpu", enabled=False)
+    dtype = torch.float16 if precision == "fp16" else torch.bfloat16
+    return torch.autocast(device_type="cuda", dtype=dtype)
+
+
+def _is_recurrent(model: torch.nn.Module) -> bool:
+    return hasattr(model, "detach_hidden")
+
+
+def _forward(model: torch.nn.Module, x: torch.Tensor, recurrent: bool) -> torch.Tensor:
+    """Runs the model, hiding the layout difference between the families.
+
+    Recurrent models work in (seq_len, batch, channels); convolutional ones in
+    (batch, channels, seq_len).
+    """
+    if recurrent:
+        return model(x)
+    return model(x.permute(1, 2, 0)).permute(2, 0, 1)
+
+
+def _save_checkpoint(path: Path, **state: Any) -> None:
+    tmp = path.with_suffix(".tmp")
+    torch.save(state, tmp)
+    tmp.replace(path)  # atomic, so an interrupted save cannot corrupt the file
+
+
+def run(experiment, resume: bool = True) -> Dict[str, Any]:
+    config = experiment.config
+    training = config.training
+
+    seed_everything(training.seed, training.deterministic)
+    torch.backends.cuda.matmul.allow_tf32 = training.allow_tf32
+    torch.backends.cudnn.allow_tf32 = training.allow_tf32
+    if training.allow_tf32:
+        torch.set_float32_matmul_precision("high")
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    LOGGER.info(
+        "Training on %s%s",
+        device,
+        f" ({torch.cuda.get_device_name(0)})" if device.type == "cuda" else "",
+    )
+
+    with open(experiment.dataset_dir / "manifest.json") as handle:
+        manifest = json.load(handle)
+    input_channels = manifest["input_channels"]
+
+    model = models.build(config.model, input_size=input_channels).to(device)
+    recurrent = _is_recurrent(model)
+    parameters = sum(p.numel() for p in model.parameters())
+    LOGGER.info(
+        "Model '%s': %s parameters, %s",
+        config.model.get("model") or config.model.get("architecture"),
+        f"{parameters:,}",
+        "recurrent" if recurrent else "convolutional",
+    )
+
+    criterion = losses.build(config.model, samplerate=config.samplerate).to(device)
+    optimizer = torch.optim.Adam(model.parameters(), lr=training.learning_rate)
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+        optimizer,
+        factor=training.scheduler_factor,
+        patience=training.scheduler_patience,
+        min_lr=training.min_learning_rate,
+    )
+    # torch.amp.GradScaler was introduced in 2.1; use cuda.amp path for 2.0.x
+    _GradScaler = getattr(torch.amp, "GradScaler", None) or torch.cuda.amp.GradScaler
+    scaler = _GradScaler(
+        "cuda", enabled=(training.precision == "fp16" and device.type == "cuda")
+    ) if getattr(torch.amp, "GradScaler", None) else torch.cuda.amp.GradScaler(
+        enabled=(training.precision == "fp16" and device.type == "cuda")
+    )
+
+    x_train, y_train = _load_split(experiment.dataset_dir, "train", device)
+    x_val, y_val = _load_split(experiment.dataset_dir, "val", device)
+    if x_train is None:
+        raise RuntimeError("no training data; run the prepare phase first")
+
+    pieces = manifest.get("pieces", {})
+    x_train, y_train = _segment(
+        x_train, y_train, training.segment_length, pieces.get("train")
+    )
+    if x_val is not None:
+        x_val, y_val = _segment(
+            x_val, y_val, training.segment_length, pieces.get("val")
+        )
+
+    LOGGER.info(
+        "Data resident on %s: %d train segment(s) of %d samples",
+        device,
+        x_train.shape[1],
+        training.segment_length,
+    )
+
+    start_epoch = 0
+    best_loss = math.inf
+    if resume and experiment.last_checkpoint.is_file():
+        state = torch.load(
+            experiment.last_checkpoint, map_location=device, weights_only=False
+        )
+        model.load_state_dict(state["model"])
+        optimizer.load_state_dict(state["optimizer"])
+        scheduler.load_state_dict(state["scheduler"])
+        scaler.load_state_dict(state["scaler"])
+        torch.set_rng_state(state["rng"].cpu().to(torch.uint8))
+        start_epoch = state["epoch"] + 1
+        best_loss = state["best_loss"]
+        LOGGER.info("Resuming from epoch %d (best %.6f)", start_epoch, best_loss)
+
+        if start_epoch >= training.epochs:
+            LOGGER.info("Already trained for %d epochs; nothing to do", training.epochs)
+            return {"epochs": start_epoch, "best_loss": best_loss, "resumed": True}
+
+    warmup = training.warmup_length if recurrent else 0
+    interval = training.tbptt_interval if recurrent else training.segment_length
+
+    # Error-to-signal ratio divides by the target's energy, so a chunk of near
+    # silence produces an enormous value that swamps the average and the
+    # gradient. Recordings legitimately contain silence (before the alignment
+    # blip, between takes), so skip chunks with no signal in them rather than
+    # distorting the metric with a large epsilon.
+    silence_threshold = float(config.model.get("silence_threshold", 1.0e-6))
+
+    history = []
+    started = time.time()
+
+    for epoch in range(start_epoch, training.epochs):
+        model.train()
+        order = torch.randperm(x_train.shape[1], device=device)
+        epoch_loss, batches = 0.0, 0
+
+        for start in range(0, len(order), training.batch_size):
+            index = order[start : start + training.batch_size]
+            xb, yb = x_train[:, index], y_train[:, index]
+
+            if recurrent:
+                model.reset_hidden()
+                if warmup:
+                    # Let the state settle without training on the transient.
+                    with torch.no_grad():
+                        _forward(model, xb[:warmup], recurrent)
+                    model.detach_hidden()
+
+            optimizer.zero_grad(set_to_none=True)
+            segment_loss, steps = 0.0, 0
+
+            for offset in range(warmup, xb.shape[0], interval):
+                chunk_x = xb[offset : offset + interval]
+                chunk_y = yb[offset : offset + interval]
+                if chunk_x.shape[0] == 0:
+                    break
+
+                if float(torch.mean(chunk_y**2)) < silence_threshold:
+                    if recurrent:
+                        # The state must still advance across skipped audio.
+                        with torch.no_grad():
+                            _forward(model, chunk_x, recurrent)
+                        model.detach_hidden()
+                    continue
+
+                with _autocast(training.precision, device):
+                    prediction = _forward(model, chunk_x, recurrent)
+                    loss, _ = criterion.compute(prediction.float(), chunk_y.float())
+
+                optimizer.zero_grad(set_to_none=True)
+                scaler.scale(loss).backward()
+                if training.grad_clip:
+                    scaler.unscale_(optimizer)
+                    torch.nn.utils.clip_grad_norm_(
+                        model.parameters(), training.grad_clip
+                    )
+                scaler.step(optimizer)
+                scaler.update()
+
+                if recurrent:
+                    # Cut the graph so the next chunk does not backpropagate
+                    # through the whole segment.
+                    model.detach_hidden()
+
+                segment_loss += float(loss.detach())
+                steps += 1
+
+            epoch_loss += segment_loss / max(steps, 1)
+            batches += 1
+
+        train_loss = epoch_loss / max(batches, 1)
+        val_loss = _validate(
+            model, criterion, x_val, y_val, training, recurrent, device,
+            silence_threshold,
+        )
+        scheduler.step(val_loss if math.isfinite(val_loss) else train_loss)
+
+        learning_rate = optimizer.param_groups[0]["lr"]
+        tracked = val_loss if math.isfinite(val_loss) else train_loss
+        improved = tracked < best_loss
+        if improved:
+            best_loss = tracked
+            _save_checkpoint(
+                experiment.best_checkpoint,
+                model=model.state_dict(),
+                epoch=epoch,
+                loss=best_loss,
+                config=config.to_dict(),
+            )
+
+        if (epoch + 1) % training.checkpoint_every == 0 or improved:
+            _save_checkpoint(
+                experiment.last_checkpoint,
+                model=model.state_dict(),
+                optimizer=optimizer.state_dict(),
+                scheduler=scheduler.state_dict(),
+                scaler=scaler.state_dict(),
+                rng=torch.get_rng_state().cpu(),
+                epoch=epoch,
+                best_loss=best_loss,
+                config=config.to_dict(),
+            )
+
+        history.append(
+            {
+                "epoch": epoch,
+                "train": train_loss,
+                "val": val_loss,
+                "lr": learning_rate,
+            }
+        )
+        LOGGER.info(
+            "epoch %4d/%d  train %.6f  val %.6f  lr %.2e%s",
+            epoch + 1,
+            training.epochs,
+            train_loss,
+            val_loss,
+            learning_rate,
+            "  *" if improved else "",
+        )
+
+        if training.early_stopping_patience:
+            recent = [h["val"] for h in history[-training.early_stopping_patience :]]
+            if (
+                len(recent) == training.early_stopping_patience
+                and min(recent) > best_loss
+            ):
+                LOGGER.info("Early stopping: no improvement in %d epochs", len(recent))
+                break
+
+    elapsed = time.time() - started
+    with open(experiment.log_dir / "history.json", "w") as handle:
+        json.dump(history, handle, indent=2)
+
+    LOGGER.info("Done in %.1f s, best loss %.6f", elapsed, best_loss)
+    return {
+        "epochs": len(history) + start_epoch,
+        "best_loss": best_loss,
+        "seconds": round(elapsed, 1),
+    }
+
+
+@torch.no_grad()
+def _validate(
+    model, criterion, x_val, y_val, training, recurrent, device,
+    silence_threshold: float = 1.0e-6,
+) -> float:
+    if x_val is None:
+        return math.inf
+
+    model.eval()
+    total, batches = 0.0, 0
+    warmup = training.warmup_length if recurrent else 0
+
+    for start in range(0, x_val.shape[1], training.batch_size):
+        xb = x_val[:, start : start + training.batch_size]
+        yb = y_val[:, start : start + training.batch_size]
+
+        if recurrent:
+            model.reset_hidden()
+
+        prediction = _forward(model, xb, recurrent)
+        predicted, expected = prediction[warmup:].float(), yb[warmup:].float()
+
+        # Same reasoning as in the training loop: ESR is meaningless on silence.
+        if float(torch.mean(expected**2)) < silence_threshold:
+            continue
+
+        total += float(criterion.compute(predicted, expected)[0])
+        batches += 1
+
+    model.train()
+    return total / batches if batches else math.inf
