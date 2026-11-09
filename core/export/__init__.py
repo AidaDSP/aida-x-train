@@ -122,7 +122,7 @@ def _gru_layer(state: Dict[str, torch.Tensor], n: int, hidden_size: int) -> Dict
 
 
 def _export_simple_rnn(
-    state: Dict[str, torch.Tensor], mc: Dict[str, Any]
+    state: Dict[str, torch.Tensor], mc: Dict[str, Any], model: Any, settle_samples: int
 ) -> Dict[str, Any]:
     unit_type  = str(mc.get("unit_type", "LSTM")).upper()
     hidden_size = int(mc.get("hidden_size", 12))
@@ -153,6 +153,28 @@ def _export_simple_rnn(
     model_dict: Dict[str, Any] = {"in_shape": [None, None, input_size], "layers": layers}
     if skip > 0:
         model_dict["in_skip"] = skip
+
+    # Append settled hidden state to each recurrent layer.
+    # RTNeural stores state after the bias: weights[3]=h, weights[4]=c (LSTM)
+    # or weights[3]=h (GRU). Old readers ignore the extra entries.
+    # State is computed by running the trained model on silence (not taken from
+    # the end of training, which would be arbitrary).
+    if settle_samples > 0:
+        # Load weights into the live model so settled_state() uses trained values.
+        model.load_state_dict(state)
+        model.eval()
+        settled = model.settled_state(settle_samples)  # (h,) or (h, c)
+        rec_layers = [l for l in layers if l["type"] in ("lstm", "gru")]
+        for i, layer in enumerate(rec_layers):
+            h = settled[0][i].cpu().numpy().flatten()  # shape (hidden,)
+            layer["weights"].append(h)
+            if unit_type == "LSTM":
+                c = settled[1][i].cpu().numpy().flatten()
+                layer["weights"].append(c)
+        LOGGER.info(
+            "Settled state computed over %d samples of silence", settle_samples
+        )
+
     return model_dict
 
 
@@ -246,7 +268,7 @@ def run(
     arch = str(mc.get("model") or mc.get("architecture") or "").lower()
 
     if arch == "simplernn":
-        model_dict = _export_simple_rnn(state, mc)
+        model_dict = _export_simple_rnn(state, mc, model, settle_samples)
     elif arch == "wavenet":
         model_dict = _export_wavenet(state, model)
     else:
