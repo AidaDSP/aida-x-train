@@ -186,7 +186,7 @@ def entry_to_config(
 
     model.setdefault("loss_functions", DEFAULT_LOSSES)
     model.setdefault("pre_filt", "awlp")
-    model.setdefault("normalization", True)
+    model.setdefault("normalization", False)
     model["samplerate"] = samplerate
 
     return {
