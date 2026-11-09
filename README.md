@@ -123,12 +123,13 @@ runs/my_amp/
 
 | Phase | Purpose |
 |---|---|
-| `prepare` | Resamples, aligns (blip transient + fine cross-correlation), normalizes, and splits recordings based on Reaper CSV region markers. |
+| `prepare` | Resamples, aligns (blip transient + fine cross-correlation), optionally normalizes (disabled by default, configurable via `"normalization": true` in `model_config`), and splits recordings based on Reaper CSV region markers. |
 | `validate` | Instantiates model and losses, checks parameter counts, and validates RTNeural runtime deployability. |
 | `train` | Executes the training loop with TBPTT, AMP/TF32, AdamW, dynamic LR scheduling, and gradient clipping. |
 | `evaluate` | Evaluates trained checkpoints on any audio split, reporting raw ESR, SNR (dB), and composite losses. |
 | `export` | Burns in recurrent states on 1 s silence and exports RTNeural `.aidax` models. |
 | `edge-impulse` | Formats prepared audio into multi-channel Edge Impulse datasets. |
+| `generate-input` | Generates excitation input audio WAV and Reaper CSV region markers for hardware reamping. |
 | `generate-dataset`| Generates synthetic multi-axis JSON datasets across parameter grids with edge-of-breakup sweeps. |
 
 ---
@@ -148,7 +149,8 @@ Experiments are specified via a single versioned JSON configuration:
     "skip_con": 1,
     "loss_functions": { "esr": 0.75, "dc": 0.25 },
     "pre_filt": "awlp",
-    "samplerate": 48000
+    "samplerate": 48000,
+    "normalization": false
   },
   "params": {
     "n": 1,
@@ -169,7 +171,7 @@ Experiments are specified via a single versioned JSON configuration:
   },
   "metadata": {
     "name": "Vintage Lead Amp",
-    "author": "Massimo Pennazio",
+    "author": "Aida DSP",
     "gear_make": "Custom Tube Amp",
     "license": "CC BY-ND 4.0"
   }
@@ -284,6 +286,20 @@ Losses can be combined and weighted in configuration:
 Produces model.aidax (RTNeural weights) + model.tflite (profiler stub) in /home/
 ```
 
+### Excitation Audio Generation (`generate-input`)
+
+To capture real hardware or analog gear, generate a standardized 24-bit PCM `.wav` excitation file and corresponding Reaper `.csv` region markers:
+
+```bash
+python3 -m core generate-input --out-wav input.wav --out-csv input.csv --samplerate 48000
+```
+
+The excitation audio includes:
+- Timing calibration blips for automated delay compensation.
+- Multitone logarithmic sine sweeps and white noise bursts for broad-spectrum excitation.
+- Oleg Kapitonov's 15 edge-of-breakup calibration tones modulated with quadratic amplitude curves (`(i / (N - 1))^2`), systematically exercising the non-linear distortion onset.
+- Standard 24-bit PCM WAV encoding: universally compatible with all audio DAWs and reamping interfaces.
+
 ### Synthetic Dataset Generation & Edge-of-Breakup Sweeps
 
 A programmatic dataset generator creates multi-axis Edge Impulse Data Acquisition JSON files across parameter grids:
@@ -293,6 +309,15 @@ python3 -m core generate-dataset --out-directory ./synth_dataset --num-params 2
 ```
 
 The generator produces logarithmic chirps modulated by an exponential/quadratic amplitude curve (`(t / T)^2`), engineered to systematically probe the non-linear **edge-of-breakup** transition in tube amplifier stages across dynamic ranges and frequencies. This methodology is inspired by Oleg Kapitonov's *tubeAmp-Designer*.
+
+### Audio Fidelity and Edge Impulse Storage Format
+
+Edge Impulse processes and stores audio without any lossy perceptual codecs:
+
+- **Zero Lossy Audio Compression**: Edge Impulse does **not** compress audio using lossy codecs (such as MP3, AAC, or Opus) at any point in the pipeline. Audio fidelity is strictly maintained throughout ingestion, feature caching, and training.
+- **Data Acquisition Ingestion**: Datasets can be ingested either as uncompressed PCM WAV files or via the multi-axis Data Acquisition JSON format containing raw time-series floating-point arrays. Network transport compression (such as gzip `.json.gz` or CBOR) operates at the container level and is bit-for-bit **lossless**.
+- **Raw Data DSP Feature Storage**: When the Edge Impulse Raw Data DSP block generates the feature cache for the custom learning block, it emits uncompressed IEEE 754 32-bit floating-point arrays (`X_split_train.npy` and `X_split_test.npy` or HuggingFace `.safetensors`).
+- **Dynamic Range & Micro-transients**: The training container ingests these FP32 arrays directly into GPU memory, ensuring $>140\text{ dB}$ SNR dynamic range and preserving subtle micro-transients, dynamic sag, and non-linear harmonic saturation without quantization distortion.
 
 ---
 
