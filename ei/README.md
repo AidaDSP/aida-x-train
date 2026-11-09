@@ -21,8 +21,6 @@ export EI_PROJECT_ID=836188
 ```
 
 The API key lives in Studio → Project → Dashboard → Keys → Add new API key.
-All API calls that update the project (DSP axes, uploads) must go through
-`ssh firmino` because the workspace container blocks `studio.edgeimpulse.com`.
 
 ---
 
@@ -44,7 +42,7 @@ The Raw Data DSP block must know the sensor axes so it preserves all channels.
 Run once per project (or after adding/removing parameters):
 
 ```bash
-ssh firmino python3 - << 'EOF'
+python3 - << 'EOF'
 import urllib.request, json, os
 
 API_KEY    = os.environ["EI_STUDIO_API_KEY"]
@@ -86,10 +84,8 @@ and the CSV region workflow in `core/dataset/prepare.py`.
 ## 3. Upload dataset
 
 ```bash
-# Must run on firmino (workspace container blocks ingestion endpoint)
-ssh firmino "cd /path/to/aida-x-train && \
-    EI_STUDIO_API_KEY=\$EI_STUDIO_API_KEY \
-    python3 ei/upload.py --dataset-dir /tmp/ei_dataset --project-id 836188"
+EI_STUDIO_API_KEY=$EI_STUDIO_API_KEY \
+python3 ei/upload.py --dataset-dir /tmp/ei_dataset --project-id 836188
 ```
 
 After uploading, go to Studio → Data acquisition and verify the samples appear
@@ -113,11 +109,11 @@ Edge Impulse (eoin@edgeimpulse.com).
 The retrain endpoint for future reference (paid plan or after approval):
 
 ```bash
-ssh firmino "curl -s -X POST \
-    -H 'x-api-key: \$EI_STUDIO_API_KEY' \
-    -H 'Content-Type: application/json' \
+curl -s -X POST \
+    -H "x-api-key: $EI_STUDIO_API_KEY" \
+    -H "Content-Type: application/json" \
     -d '{}' \
-    https://studio.edgeimpulse.com/v1/api/836188/jobs/retrain"
+    https://studio.edgeimpulse.com/v1/api/836188/jobs/retrain
 ```
 
 ---
@@ -127,9 +123,9 @@ ssh firmino "curl -s -X POST \
 **Job stdout** (replace JOB_ID):
 
 ```bash
-ssh firmino "curl -s \
-    -H 'x-api-key: \$EI_STUDIO_API_KEY' \
-    'https://studio.edgeimpulse.com/v1/api/836188/jobs/JOB_ID/stdout/download'"
+curl -s \
+    -H "x-api-key: $EI_STUDIO_API_KEY" \
+    "https://studio.edgeimpulse.com/v1/api/836188/jobs/JOB_ID/stdout/download"
 ```
 
 **Download model.aidax** from Studio → Deployment → Download block output, or

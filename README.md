@@ -35,8 +35,8 @@ and output signals, exporting them for real-time execution in
 
 - **Verified runtime correctness**: Model definitions and exports are validated
   against RTNeural down to floating-point precision ($1.11 \times 10^{-16}$).
-- **Lean, idiomatic PyTorch**: Single-accelerator training without PyTorch Lightning
-  overhead: GPU-resident audio tensors, TF32 / AMP mixed precision, truncated BPTT,
+- **Lean, idiomatic PyTorch**: Single-accelerator training focused on performance
+  and simplicity: GPU-resident audio tensors, TF32 / AMP mixed precision, truncated BPTT,
   and robust checkpoint/resume on preemptible cloud instances.
 - **Modular package architecture**: The core engine (`core/`) is completely decoupled
   from Edge Impulse cloud blocks (`ei/`) and the web interface (`grui/`).
