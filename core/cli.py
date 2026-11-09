@@ -163,7 +163,11 @@ def phase_ei(args: argparse.Namespace) -> int:
 
 def cmd_generate_dataset(args: argparse.Namespace) -> int:
     from .dataset.synthetic import generate_ei_dataset
-    generate_ei_dataset(args.out_directory)
+    generate_ei_dataset(
+        args.out_directory,
+        num_params=args.num_params,
+        param_names=args.param_names,
+    )
     return 0
 
 
@@ -255,9 +259,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ei.set_defaults(func=phase_ei)
 
-    gen = subparsers.add_parser("generate-dataset", help="generate a synthetic dataset for testing")
+    gen = subparsers.add_parser("generate-dataset", help="generate a synthetic EI dataset")
     gen.add_argument(
-        "--out-directory", required=True, help="where to write the generated JSON dataset"
+        "--out-directory", required=True, help="directory to write JSON files into"
+    )
+    gen.add_argument(
+        "--num-params", type=int, default=2,
+        help="number of parameter axes, 1 or 2 (default: 2)"
+    )
+    gen.add_argument(
+        "--param-names", nargs="+", default=None,
+        help="axis names, e.g. --param-names param_vol param_gain"
     )
     gen.set_defaults(func=cmd_generate_dataset)
 
