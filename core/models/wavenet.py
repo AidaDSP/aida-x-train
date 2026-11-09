@@ -18,11 +18,12 @@ to virtual-analog circuit and amplifier modelling.
 Everything is configurable - per-layer kernel sizes, arbitrary (not just
 power-of-two) dilations, the output head's kernel size, dilation and bias, and
 the activation - so new topologies are a configuration change rather than a
-code change. A well-known commercial implementation corresponds to particular
-settings of these: two layer arrays with tanh, uniform kernel size 3,
-power-of-two dilations and a 1x1 head for its first generation; a single array
-with leaky ReLU, mixed kernel sizes, an irregular dilation schedule and a
-convolutional head for its second.
+code change. Two widely referenced configurations correspond to:
+- A1: two layer arrays with tanh activation, uniform kernel size 3,
+  power-of-two dilations (1, 2, 4, ..., 512), and a 1x1 dense head.
+- A2: a single layer array with LeakyReLU(alpha=0.01) activation, mixed
+  per-layer kernel sizes (6 and 15), an irregular dilation schedule
+  (1, 3, 7, 17, 41, 101, 239), and a dilated convolutional head (kernel size 16).
 
 Copyright (c) 2025 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
