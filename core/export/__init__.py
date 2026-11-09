@@ -1,29 +1,51 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Phase: export - write an RTNeural-compatible .aidax / .json model file.
+Phase: export - write an RTNeural-compatible .aidax model file.
 
-The weight layout for RTNeural is documented in:
-  RTNeural-Workspace/neural/Automated-GuitarAmpModelling/modelToRTNeural.py
+Supported architectures
+-----------------------
+SimpleRNN (LSTM / GRU)
+  Weight layout documented in:
+    RTNeural-Workspace/neural/Automated-GuitarAmpModelling/modelToRTNeural.py
 
-LSTM weights from PyTorch state_dict:
-  rec.weight_ih_l{n}  shape (4*H, I)  – input  kernel,  gate order i,f,g,o
-  rec.weight_hh_l{n}  shape (4*H, H)  – hidden kernel,  same gate order
-  rec.bias_ih_l{n}    shape (4*H,)
-  rec.bias_hh_l{n}    shape (4*H,)
-RTNeural expects: [W^T, U^T, bias_ih + bias_hh]  (transposed, biases summed)
+  LSTM state_dict keys (per layer n):
+    rec.weight_ih_l{n}  (4H, I)   gate order i,f,g,o
+    rec.weight_hh_l{n}  (4H, H)
+    rec.bias_ih_l{n}    (4H,)
+    rec.bias_hh_l{n}    (4H,)
+  RTNeural expects: [W^T, U^T, bias_ih + bias_hh]
 
-GRU weights from PyTorch state_dict:
-  rec.weight_ih_l{n}  shape (3*H, I)  – gate order r,z,n
-  rec.weight_hh_l{n}  shape (3*H, H)
-  rec.bias_ih_l{n}    shape (3*H,)
-  rec.bias_hh_l{n}    shape (3*H,)
-RTNeural expects gate order z,r,n so we permute [H:2H, 0:H, 2H:] on all rows.
+  GRU state_dict keys (per layer n):
+    rec.weight_ih_l{n}  (3H, I)   gate order r,z,n
+    rec.weight_hh_l{n}  (3H, H)
+    rec.bias_ih_l{n}    (3H,)
+    rec.bias_hh_l{n}    (3H,)
+  RTNeural expects gate order z,r,n → permute [H:2H, 0:H, 2H:] rows/biases.
 
-Dense layer:
-  lin.weight  shape (1, H)
-  lin.bias    shape (1,)
-RTNeural expects [weight.reshape(H,1), bias]
+  Dense head:
+    lin.weight  (out, H)
+    lin.bias    (out,)
+  RTNeural expects [weight.reshape(H, out), bias]
+
+WaveNet (feed-forward conditional)
+  Weight layout documented in:
+    RTNeural-Workspace/RTNeural/python/wavenet.py  (NumPy reference)
+
+  State dict key order per layer array a, layer l:
+    arrays.{a}.rechannel.weight        (C, I, 1)
+    arrays.{a}.layers.{l}.conv.weight  (C, C, K)
+    arrays.{a}.layers.{l}.conv.bias    (C,)
+    arrays.{a}.layers.{l}.mixin.weight (C, cond, 1)
+    arrays.{a}.layers.{l}.one_by_one.weight (C, C, 1)
+    arrays.{a}.layers.{l}.one_by_one.bias   (C,)
+    arrays.{a}.head.weight             (head, C, Kh)
+    arrays.{a}.head.bias               (head,)   if head_bias
+  head_scale  scalar
+
+  RTNeural flat weight list = concatenation of flattened tensors in that
+  order, with head_scale appended last. The architecture description comes
+  from WaveNet.describe().
 
 Copyright (c) 2025 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
@@ -60,52 +82,55 @@ def _to_list(obj: Any) -> Any:
     return obj
 
 
+# ---------------------------------------------------------------------------
+# SimpleRNN export
+
 def _lstm_layer(state: Dict[str, torch.Tensor], n: int, hidden_size: int) -> Dict:
-    W = state[f"rec.weight_ih_l{n}"].cpu().numpy()   # (4H, I)
-    U = state[f"rec.weight_hh_l{n}"].cpu().numpy()   # (4H, H)
-    b_ih = state[f"rec.bias_ih_l{n}"].cpu().numpy()  # (4H,)
-    b_hh = state[f"rec.bias_hh_l{n}"].cpu().numpy()  # (4H,)
+    W   = state[f"rec.weight_ih_l{n}"].cpu().numpy()   # (4H, I)
+    U   = state[f"rec.weight_hh_l{n}"].cpu().numpy()   # (4H, H)
+    bih = state[f"rec.bias_ih_l{n}"].cpu().numpy()     # (4H,)
+    bhh = state[f"rec.bias_hh_l{n}"].cpu().numpy()     # (4H,)
     return {
         "type": "lstm",
         "activation": "",
         "shape": [None, None, hidden_size],
-        "weights": [W.T, U.T, b_ih + b_hh],
+        "weights": [W.T, U.T, bih + bhh],
     }
 
 
 def _gru_layer(state: Dict[str, torch.Tensor], n: int, hidden_size: int) -> Dict:
-    W = state[f"rec.weight_ih_l{n}"].cpu().numpy().T   # (I, 3H)
-    U = state[f"rec.weight_hh_l{n}"].cpu().numpy().T   # (H, 3H)
-    b_ih = state[f"rec.bias_ih_l{n}"].cpu().numpy()    # (3H,)
-    b_hh = state[f"rec.bias_hh_l{n}"].cpu().numpy()    # (3H,)
-    H = hidden_size
+    W   = state[f"rec.weight_ih_l{n}"].cpu().numpy().T  # (I, 3H)
+    U   = state[f"rec.weight_hh_l{n}"].cpu().numpy().T  # (H, 3H)
+    bih = state[f"rec.bias_ih_l{n}"].cpu().numpy()      # (3H,)
+    bhh = state[f"rec.bias_hh_l{n}"].cpu().numpy()      # (3H,)
+    H   = hidden_size
 
-    def _permute_rows(mat: np.ndarray) -> np.ndarray:
-        # PyTorch gate order r,z,n  →  RTNeural gate order z,r,n
-        return np.concatenate([mat[:, H:2*H], mat[:, :H], mat[:, 2*H:]], axis=1)
+    def _perm_rows(m: np.ndarray) -> np.ndarray:
+        # PyTorch r,z,n → RTNeural z,r,n
+        return np.concatenate([m[:, H:2*H], m[:, :H], m[:, 2*H:]], axis=1)
 
-    def _permute_bias(b: np.ndarray) -> np.ndarray:
+    def _perm_bias(b: np.ndarray) -> np.ndarray:
         return np.concatenate([b[H:2*H], b[:H], b[2*H:]])
 
-    B = np.stack([_permute_bias(b_ih), _permute_bias(b_hh)])  # (2, 3H)
     return {
         "type": "gru",
         "activation": "",
         "shape": [None, None, hidden_size],
-        "weights": [_permute_rows(W), _permute_rows(U), B],
+        "weights": [_perm_rows(W), _perm_rows(U),
+                    np.stack([_perm_bias(bih), _perm_bias(bhh)])],
     }
 
 
-def _build_model_dict(
-    state: Dict[str, torch.Tensor],
-    unit_type: str,
-    input_size: int,
-    hidden_size: int,
-    num_layers: int,
-    skip: int,
-) -> Dict:
-    layers: List[Dict] = []
+def _export_simple_rnn(
+    state: Dict[str, torch.Tensor], mc: Dict[str, Any]
+) -> Dict[str, Any]:
+    unit_type  = str(mc.get("unit_type", "LSTM")).upper()
+    hidden_size = int(mc.get("hidden_size", 12))
+    num_layers  = int(mc.get("num_layers", 1))
+    skip        = int(mc.get("skip_con", 0))
+    input_size  = int(mc.get("input_size", 1))
 
+    layers: List[Dict] = []
     for n in range(num_layers):
         if unit_type == "LSTM":
             layers.append(_lstm_layer(state, n, hidden_size))
@@ -114,8 +139,9 @@ def _build_model_dict(
         else:
             raise ExportError(f"unsupported unit_type: {unit_type!r}")
 
-    lin_w = state["lin.weight"].cpu().numpy()   # (1, H)  or  (out, H)
-    lin_b = state["lin.bias"].cpu().numpy() if "lin.bias" in state else np.zeros(1)
+    lin_w = state["lin.weight"].cpu().numpy()   # (out, H)
+    lin_b = (state["lin.bias"].cpu().numpy()
+             if "lin.bias" in state else np.zeros(lin_w.shape[0]))
     out_size = lin_w.shape[0]
     layers.append({
         "type": "dense",
@@ -124,15 +150,72 @@ def _build_model_dict(
         "weights": [lin_w.reshape(hidden_size, out_size), lin_b],
     })
 
-    model_dict: Dict[str, Any] = {
-        "in_shape": [None, None, input_size],
-        "layers": layers,
-    }
+    model_dict: Dict[str, Any] = {"in_shape": [None, None, input_size], "layers": layers}
     if skip > 0:
         model_dict["in_skip"] = skip
-
     return model_dict
 
+
+# ---------------------------------------------------------------------------
+# WaveNet export
+
+def _wavenet_layer_array_weights(
+    state: Dict[str, torch.Tensor], a: int, num_layers: int, head_bias: bool
+) -> np.ndarray:
+    """Flatten all weights for layer array `a` in RTNeural order."""
+    parts: List[np.ndarray] = []
+
+    # rechannel: (C, I, 1) → flatten
+    parts.append(state[f"arrays.{a}.rechannel.weight"].cpu().numpy().flatten())
+
+    for l in range(num_layers):
+        prefix = f"arrays.{a}.layers.{l}"
+        # conv.weight (C, C, K), conv.bias (C,)
+        parts.append(state[f"{prefix}.conv.weight"].cpu().numpy().flatten())
+        parts.append(state[f"{prefix}.conv.bias"].cpu().numpy().flatten())
+        # mixin.weight (C, cond, 1) — no bias
+        parts.append(state[f"{prefix}.mixin.weight"].cpu().numpy().flatten())
+        # one_by_one.weight (C, C, 1), one_by_one.bias (C,)
+        parts.append(state[f"{prefix}.one_by_one.weight"].cpu().numpy().flatten())
+        parts.append(state[f"{prefix}.one_by_one.bias"].cpu().numpy().flatten())
+
+    # head conv: (head_size, C, Kh)
+    parts.append(state[f"arrays.{a}.head.weight"].cpu().numpy().flatten())
+    if head_bias:
+        parts.append(state[f"arrays.{a}.head.bias"].cpu().numpy().flatten())
+
+    return np.concatenate(parts)
+
+
+def _export_wavenet(
+    state: Dict[str, torch.Tensor], model: Any
+) -> Dict[str, Any]:
+    """Build the RTNeural WaveNet JSON from a trained WaveNet model.
+
+    The architecture description comes from WaveNet.describe(); the flat
+    weight list is extracted from the state dict in the order defined by
+    RTNeural/python/wavenet.py.
+    """
+    desc = model.describe()  # architecture dict without weights
+
+    all_weights: List[np.ndarray] = []
+    for a, array in enumerate(model.arrays):
+        num_layers = len(array.layers)
+        head_bias  = array.head.bias is not None
+        all_weights.append(
+            _wavenet_layer_array_weights(state, a, num_layers, head_bias)
+        )
+
+    # head_scale is a learnable scalar, appended last
+    head_scale = float(state["head_scale"].cpu())
+    all_weights.append(np.array([head_scale]))
+
+    desc["weights"] = np.concatenate(all_weights).tolist()
+    return desc
+
+
+# ---------------------------------------------------------------------------
+# Entry point
 
 def run(
     experiment: Experiment,
@@ -142,7 +225,7 @@ def run(
     config = experiment.config
     mc = config.model  # plain dict from config.json model_config block
 
-    # --- deployability check -------------------------------------------
+    # Build model to run deployability check and to call describe() for WaveNet
     model = build_model(mc, input_size=int(mc.get("input_size", 1)))
     deployable, reasons = deployability(model)
     if not deployable:
@@ -152,25 +235,25 @@ def run(
         else:
             raise ExportError(msg)
 
-    # --- load best checkpoint ------------------------------------------
     ckpt_path = experiment.best_checkpoint
     if not ckpt_path.is_file():
         raise ExportError(f"no best checkpoint found at {ckpt_path}")
 
     LOGGER.info("Loading checkpoint: %s", ckpt_path)
-    ckpt = torch.load(ckpt_path, map_location="cpu")
+    ckpt  = torch.load(ckpt_path, map_location="cpu")
     state = ckpt["model"]
 
-    unit_type   = str(mc.get("unit_type", "LSTM")).upper()
-    hidden_size = int(mc.get("hidden_size", 12))
-    num_layers  = int(mc.get("num_layers", 1))
-    skip        = int(mc.get("skip_con", 0))
-    input_size  = int(mc.get("input_size", 1))
+    arch = str(mc.get("model") or mc.get("architecture") or "").lower()
 
-    model_dict = _build_model_dict(state, unit_type, input_size, hidden_size, num_layers, skip)
+    if arch == "simplernn":
+        model_dict = _export_simple_rnn(state, mc)
+    elif arch == "wavenet":
+        model_dict = _export_wavenet(state, model)
+    else:
+        raise ExportError(f"no export path for architecture {arch!r}")
+
     model_dict = _to_list(model_dict)
 
-    # --- write artifact ------------------------------------------------
     artifact_dir = experiment.artifact_dir
     artifact_dir.mkdir(parents=True, exist_ok=True)
     out_path = artifact_dir / "model.aidax"
