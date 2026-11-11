@@ -41,7 +41,59 @@ from typing import Any, Dict, Optional
 
 import numpy as np
 
-STUDIO_URL = "https://studio.edgeimpulse.com/v1"
+# ---------------------------------------------------------------------------
+# OpenAPI schema resolver
+#
+# Paths and base URL are read from ei/openapi/studio.json (converted from the
+# official YAML at fetch time). Call _url(operationId, key=value, ...) to
+# build a fully-expanded URL without hard-coding path strings in the rest of
+# the code. If the schema is updated the paths automatically follow.
+
+_SCHEMA_PATH = Path(__file__).parent / "openapi" / "studio.json"
+
+
+def _load_schema() -> tuple[str, dict[str, tuple[str, str]]]:
+    """Returns (base_url, {operationId: (METHOD, path_template)})."""
+    with open(_SCHEMA_PATH) as f:
+        schema = json.load(f)
+    base = schema.get("servers", [{}])[0].get("url", "https://studio.edgeimpulse.com/v1")
+    ops: dict[str, tuple[str, str]] = {}
+    for path, methods in schema.get("paths", {}).items():
+        for method, spec in methods.items():
+            if isinstance(spec, dict) and "operationId" in spec:
+                ops[spec["operationId"]] = (method.upper(), path)
+    return base, ops
+
+
+try:
+    _BASE_URL, _OPS = _load_schema()
+except FileNotFoundError:
+    raise SystemExit(f"OpenAPI schema not found at {_SCHEMA_PATH}. "
+                     "Ensure ei/openapi/studio.json is present.")
+
+
+def _url(operation_id: str, **params) -> str:
+    """Returns the full URL for the given operationId with path params substituted.
+
+    EI path parameters use {camelCase} (e.g. {projectId}); keyword arguments
+    use snake_case (e.g. project_id=...). Both forms are accepted.
+    """
+    if operation_id not in _OPS:
+        raise SystemExit(
+            f"operationId {operation_id!r} not found in schema "
+            f"({_SCHEMA_PATH}). Schema may need updating."
+        )
+    _, path = _OPS[operation_id]
+    # substitute {camelCaseKey} from snake_case kwargs
+    import re
+    def _sub(m):
+        key = m.group(1)                        # e.g. "projectId"
+        snake = re.sub(r'([A-Z])', r'_\1', key).lower().lstrip('_')  # "project_id"
+        val = params.get(snake) or params.get(key)
+        if val is None:
+            raise SystemExit(f"Missing parameter {key!r} for {operation_id!r}")
+        return str(val)
+    return _BASE_URL + re.sub(r'\{(\w+)\}', _sub, path)
 
 
 # ---------------------------------------------------------------------------
@@ -61,8 +113,8 @@ def _project_id() -> str:
     return pid
 
 
-def _get(path: str, params: Optional[Dict] = None) -> Any:
-    url = f"{STUDIO_URL}{path}"
+def _get(path_or_url: str, params: Optional[Dict] = None) -> Any:
+    url = path_or_url if path_or_url.startswith("http") else _BASE_URL + path_or_url
     if params:
         url += "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"x-api-key": _api_key()})
@@ -70,8 +122,8 @@ def _get(path: str, params: Optional[Dict] = None) -> Any:
         return json.loads(r.read())
 
 
-def _post(path: str, body: Any) -> Any:
-    url = f"{STUDIO_URL}{path}"
+def _post(path_or_url: str, body: Any) -> Any:
+    url = path_or_url if path_or_url.startswith("http") else _BASE_URL + path_or_url
     data = json.dumps(body).encode()
     req = urllib.request.Request(
         url, data=data, method="POST",
@@ -81,8 +133,8 @@ def _post(path: str, body: Any) -> Any:
         return json.loads(r.read())
 
 
-def _patch(path: str, body: Any) -> Any:
-    url = f"{STUDIO_URL}{path}"
+def _patch(path_or_url: str, body: Any) -> Any:
+    url = path_or_url if path_or_url.startswith("http") else _BASE_URL + path_or_url
     data = json.dumps(body).encode()
     req = urllib.request.Request(
         url, data=data, method="PATCH",
@@ -98,7 +150,7 @@ def _patch(path: str, body: Any) -> Any:
 # Block discovery
 
 def _get_impulse(pid: str) -> Dict:
-    return _get(f"/api/{pid}/impulse")
+    return _get(_url("getImpulse", project_id=pid))
 
 
 def _find_dsp_block(pid: str) -> int:
@@ -185,7 +237,8 @@ def cmd_configure_dsp(args):
     dsp_id = _find_dsp_block(pid)
     axes = _axes_from_config(cfg)
     print(f"Setting DSP block {dsp_id} axes: {axes}")
-    result = _patch(f"/api/{pid}/dsp/{dsp_id}", {"config": {"axes": json.dumps(axes)}})
+    result = _patch(_url("setDspConfig", project_id=pid, dsp_id=dsp_id),
+                    {"config": {"axes": json.dumps(axes)}})
     print("OK" if result.get("success") else f"Warning: {result}")
 
 
@@ -245,7 +298,10 @@ def cmd_generate_features(args):
     pid    = _project_id()
     dsp_id = _find_dsp_block(pid)
     print(f"Generating features for DSP block {dsp_id}")
-    result = _post(f"/api/{pid}/jobs/generate-features", {"dspId": dsp_id})
+    result = _post(
+        _url("generateFeaturesJob", project_id=pid),
+        {"dspId": dsp_id},
+    )
     if not result.get("success"):
         raise SystemExit(f"Failed to start feature generation: {result}")
     job_id = result.get("id")
@@ -266,7 +322,7 @@ def cmd_train(args):
     print(f"Parameters: {json.dumps(custom_params, indent=2)}")
 
     result = _post(
-        f"/api/{pid}/jobs/train/keras/{learn_id}",
+        _url("trainKerasJob", project_id=pid, learn_id=learn_id),
         {"customParameters": custom_params},
     )
     if not result.get("success"):
@@ -285,7 +341,7 @@ def cmd_status(args):
     poll = getattr(args, "poll", False)
 
     while True:
-        result = _get(f"/api/{pid}/jobs/{job_id}")
+        result = _get(_url("getJobStatus", project_id=pid, job_id=job_id))
         job = result.get("job", {})
         state   = job.get("finishedAt") and "finished" or job.get("startedAt") and "running" or "queued"
         success = job.get("success")
@@ -306,19 +362,21 @@ def cmd_download(args):
     out_dir = exp_dir / "artifacts"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # List available model downloads for this learn block
-    result = _get(f"/api/{pid}/learn-data/{learn_id}/model/download")
+    # getKeras returns the block state including modelFiles with download IDs
+    result = _get(_url("getKeras", project_id=pid, learn_id=learn_id))
     models = result.get("modelFiles", [])
     if not models:
         raise SystemExit("No model files available. Has training finished?")
 
     for m in models:
-        name = m.get("name", "")
-        url  = m.get("url", "")
-        if not url:
+        name          = m.get("name", "")
+        download_id   = m.get("modelDownloadId") or m.get("id")
+        if not download_id:
             continue
         dest = out_dir / name
         print(f"Downloading {name} -> {dest}")
+        url = _url("downloadLearnModel", project_id=pid,
+                   learn_id=learn_id, model_download_id=download_id)
         req = urllib.request.Request(url, headers={"x-api-key": _api_key()})
         with urllib.request.urlopen(req) as r, open(dest, "wb") as f:
             f.write(r.read())
