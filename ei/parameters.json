@@ -13,14 +13,14 @@
             "name": "Number of training cycles",
             "value": "100",
             "type": "int",
-            "help": "Number of epochs to train the neural network. Higher values may improve accuracy but increase training time.",
+            "help": "Number of training epochs.",
             "param": "epochs"
         },
         {
             "name": "Learning rate",
-            "value": "0.001",
+            "value": "0.005",
             "type": "float",
-            "help": "Learning rate for the Adam optimizer. Lower values (0.0001) for stable training, higher values (0.01) for faster convergence.",
+            "help": "Adam optimizer learning rate.",
             "param": "learning-rate"
         },
         {
@@ -28,65 +28,100 @@
             "value": "LSTM",
             "type": "select",
             "valid": ["LSTM", "GRU"],
-            "help": "Neural network architecture. LSTM (Long Short-Term Memory) for complex sequences, GRU (Gated Recurrent Unit) for faster training.",
+            "help": "Recurrent unit type.",
             "param": "model-type"
         },
         {
             "name": "Hidden layer size",
-            "value": "12",
+            "value": "16",
             "type": "int",
-            "help": "Number of neurons in the hidden layer. Higher values increase model capacity but also training time and memory usage.",
+            "help": "Number of hidden units per recurrent layer.",
             "param": "hidden-size"
         },
         {
             "name": "Number of layers",
             "value": "1",
             "type": "int",
-            "help": "Number of LSTM/GRU layers. More layers can capture more complex patterns but may overfit on small datasets.",
+            "help": "Number of stacked recurrent layers.",
             "param": "n-layers"
-        },
-        {
-            "name": "Dropout rate",
-            "value": "0.0",
-            "type": "float",
-            "help": "Dropout rate for regularization (0.0-0.5). Higher values reduce overfitting but may hurt performance on small datasets.",
-            "param": "dropout"
         },
         {
             "name": "Skip connections",
             "value": "0",
             "type": "int",
-            "help": "Enable skip connections (0=disabled, 1=enabled). Can help with training deeper networks and gradient flow.",
+            "help": "Add input-to-output skip connection (0=off, 1=on).",
             "param": "skip-connection"
-        },
-        {
-            "name": "Output bias",
-            "value": "0",
-            "type": "int", 
-            "help": "Enable bias in output layer (0=disabled, 1=enabled). May help with convergence in some cases.",
-            "param": "out-bias"
         },
         {
             "name": "ESR loss weight",
             "value": "0.75",
             "type": "float",
-            "help": "Weight for Error-to-Signal Ratio (ESR) loss. ESR measures prediction error normalized by signal energy (0.0-1.0).",
+            "help": "Weight for the Error-to-Signal Ratio loss term.",
             "param": "esr-weight"
         },
         {
             "name": "DC loss weight",
             "value": "0.25",
             "type": "float",
-            "help": "Weight for DC component loss. DC loss measures the difference in mean values between output and target (0.0-1.0).",
+            "help": "Weight for the DC offset loss term.",
             "param": "dc-weight"
         },
         {
             "name": "Pre-emphasis filter",
-            "value": "A-weighting-lp",
+            "value": "awlp",
             "type": "select",
             "valid": ["none", "hp", "fd", "aw", "awlp"],
-            "help": "Pre-emphasis filter for perceptual loss. The 'awlp' filter is recommended for audio. 'none' disables pre-emphasis.",
+            "help": "Perceptual pre-emphasis filter applied before loss computation.",
             "param": "pre-filt"
+        },
+        {
+            "name": "Sample rate (Hz)",
+            "value": "48000",
+            "type": "int",
+            "help": "Audio sample rate the model is trained and deployed at. Must match the dataset.",
+            "param": "samplerate"
+        },
+        {
+            "name": "Segment length (samples)",
+            "value": "24000",
+            "type": "int",
+            "help": "Length of one training segment in samples. Must equal the EI window size.",
+            "param": "segment-length"
+        },
+        {
+            "name": "Batch size",
+            "value": "16",
+            "type": "int",
+            "help": "Number of segments per gradient update.",
+            "param": "batch-size"
+        },
+        {
+            "name": "Warmup length (samples)",
+            "value": "1000",
+            "type": "int",
+            "help": "Samples run through the recurrent state before loss accumulation begins.",
+            "param": "warmup-length"
+        },
+        {
+            "name": "TBPTT interval (samples)",
+            "value": "2048",
+            "type": "int",
+            "help": "Truncated backpropagation through time chunk length.",
+            "param": "tbptt-interval"
+        },
+        {
+            "name": "Normalization",
+            "value": "0",
+            "type": "int",
+            "help": "Normalize input and target to [-1, 1] before training (0=off, 1=on). Off is recommended for amp captures.",
+            "param": "normalization"
+        },
+        {
+            "name": "Number of parameters (conditioning)",
+            "value": "0",
+            "type": "int",
+            "help": "Number of continuous control parameters (e.g. gain knob). 0 for a snapshot model.",
+            "param": "n-params"
         }
     ]
 }
