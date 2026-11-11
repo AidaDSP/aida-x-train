@@ -2,38 +2,40 @@
 """Edge Impulse custom learning block entry point for AIDA-X.
 
 EI calls this as:
-    python3 ei_train.py --data-directory /home --epochs N --learning-rate LR
-                        --out-directory /home/out --model-type LSTM ...
+    python3 train.py --data-directory /home --epochs N --learning-rate LR
+                     --out-directory /home/out [--config path/to/config.json]
+                     [--model-type LSTM] [--hidden-size 12] ...
 
-EI mounts these files in --data-directory:
-    X_split_train.npy  shape (n_windows, window_samples * n_sensors)  float32
-    Y_split_train.npy  shape (n_windows,)  EI regression labels (ignored)
+EI mounts the pre-split dataset in --data-directory:
+    X_split_train.npy  (n_windows, window_samples * n_sensors)  float32
+    Y_split_train.npy  (n_windows,)  EI regression labels (ignored)
     X_split_test.npy
     Y_split_test.npy
 
-We reshape to (n_windows, window_samples, n_sensors) then split:
-    X  = axes 0 .. n_sensors-2   (input_audio, param_vol, ..., param_gainN)
-    y  = axis n_sensors-1         (target_audio)
+The window size and sensor count are read from the experiment config, so they
+must match exactly what was used to generate the EI dataset. n_sensors equals
+(1 + n_params + 1): one input audio channel, n_params conditioning channels,
+and one target audio channel.
 
-n_sensors is inferred from the data shape + impulse window_samples setting.
-The window size is 500 ms @ 48 kHz = 24000 samples per sensor axis,
-so n_features = 24000 * n_sensors. We derive n_sensors = n_features // 24000.
+Hyperparameters that drive the training (batch_size, segment_length,
+warmup_length, tbptt_interval, samplerate, normalization) come from the config.
+Only the parameters exposed in parameters.json (epochs, learning-rate, etc.)
+are accepted as CLI overrides on top of the config.
 """
 
 import argparse
 import base64
+import glob
 import json
 import os
 import shutil
-import glob
 import sys
 from pathlib import Path
+
 import numpy as np
 
-# Minimal valid TFLite flatbuffer (ABS op, shape [1], float32, 832 bytes).
-# Written to /home/model.tflite so EI's profiler has a file to open.
-# The profiling result is meaningless for our RTNeural model but keeps
-# the EI job from printing "Could not open file /home/model.tflite".
+# Minimal valid TFLite flatbuffer. Written to out-directory so EI's profiler
+# has a file to open. The profiling result is meaningless for RTNeural models.
 _DUMMY_TFLITE_B64 = (
     "HAAAAFRGTDMUACAAHAAYABQAEAAMAAAACAAEABQAAAAcAAAAkAAAAOgAAACYAQAAqAEAAOwI"
     "AAADAAAAAQAAABAAAAAAAAoAEAAMAAgABAAKAAAADAAAABwAAAA8AAAADwAAAHNlcnZpbmdf"
@@ -42,185 +44,168 @@ _DUMMY_TFLITE_B64 = (
     "T05fTUVUQURBVEEACAAMAAgABAAIAAAAAwAAAAQAAAATAAAAbWluX3J1bnRpbWVfdmVyc2lv"
     "bgAFAAAArAAAAKQAAACcAAAAfAAAAAQAAACS////BAAAAGAAAAAQAAAAAAAAAAgADgAIAAQA"
     "CAAAABAAAAAkAAAAAAAGAAgABAAGAAAABAAAAAAAAAAMABgAFAAQAAwABAAMAAAAoYlyEBkkI"
-    "N8CAAAAAgAAAAQAAAAGAAAAMi4yMS4wAAAAAAYACAAEAAYAAAAEAAAAEAAAADEuMTMuMAAAAA"
+    "N8CAAAAAgAAAAQAAAAGAAAAyLjIxLjAAAAAAAAYACAAEAAYAAAAEAAAAEAAAADEuMTMuMAAAAA"
     "AAAAAAAAAADM/v//0P7//9T+//8PAAAATUxJUiBDb252ZXJ0ZWQuAAEAAAAUAAAAAAAOABgA"
     "FAAQAAwACAAEAA4AAAAUAAAAHAAAAEgAAABMAAAAUAAAAAQAAABtYWluAAAAAAEAAAAQAAAA"
     "AAAKAAwAAAAIAAQACgAAAAgAAAAMAAAAAQAAAAEAAAABAAAAAAAAAAEAAAABAAAAAQAAAAAAAA"
     "ACAAAAcAAAAAQAAACu////AAAAARQAAAAcAAAAHAAAAAIAAAAsAAAAAgAAAP////8BAAAAmP//"
     "/xMAAABQYXJ0aXRpb25lZENhbGxfMTowAAIAAAABAAAAAQAAAAAAFgAcABgAAAAUABAADAAA"
     "AAAACAAHABYAAAAAAAABFAAAACAAAAAgAAAAAQAAADQAAAACAAAA/////wEAAAAEAAQABAAAA"
-    "BcAAABzZXJ2aW5nX2RlZmF1bHRfaW5wdXQ6MAACAAAAAQAAAAEAAAABAAAAEAAAAAwADAAL"
-    "AAAAAAAEAAwAAABlAAAAAAAAZQ=="
+    "BcAAABzZXJ2aW5nX2RlZmF1bHRfaW5wdXQ6MAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
 )
 
-# EI window size in samples: 500 ms @ 48 kHz
-EI_WINDOW_SAMPLES = 24000
-N_SENSORS = 4  # input_audio, param_vol, param_gain, target_audio
+EXP_DIR = "/tmp/ei_experiment"
+DEFAULT_CONFIG = os.path.join(os.path.dirname(__file__), "default_config.json")
 
-def load_ei_features(data_dir):
-    X_train_flat = np.load(os.path.join(data_dir, 'X_split_train.npy'), mmap_mode='r')
-    X_test_flat  = np.load(os.path.join(data_dir, 'X_split_test.npy'),  mmap_mode='r')
-    print(f"Raw X_split_train shape: {X_train_flat.shape}")
-    print(f"Raw X_split_test  shape: {X_test_flat.shape}")
+
+def load_ei_features(data_dir: str, window_samples: int, n_sensors: int):
+    X_train_flat = np.load(os.path.join(data_dir, "X_split_train.npy"), mmap_mode="r")
+    X_test_flat  = np.load(os.path.join(data_dir, "X_split_test.npy"),  mmap_mode="r")
+    print(f"Raw train shape: {X_train_flat.shape}, test shape: {X_test_flat.shape}")
 
     n_features = X_train_flat.shape[1]
-    n_sensors = n_features // EI_WINDOW_SAMPLES
-    print(f"Inferred: {n_sensors} sensors, {EI_WINDOW_SAMPLES} samples/window")
-    assert n_features % EI_WINDOW_SAMPLES == 0, \
-        f"n_features={n_features} not divisible by EI_WINDOW_SAMPLES={EI_WINDOW_SAMPLES}"
-    assert n_sensors == N_SENSORS, \
-        f"Expected {N_SENSORS} sensors, got {n_sensors}"
+    if n_features != window_samples * n_sensors:
+        raise ValueError(
+            f"Expected {window_samples * n_sensors} features "
+            f"({window_samples} samples × {n_sensors} sensors), got {n_features}"
+        )
 
-    # (n_windows, n_features) -> (n_windows, window_samples, n_sensors)
-    X_train = X_train_flat.reshape(-1, EI_WINDOW_SAMPLES, n_sensors).astype(np.float32)
-    X_test  = X_test_flat.reshape( -1, EI_WINDOW_SAMPLES, n_sensors).astype(np.float32)
-    print(f"Reshaped X_train: {X_train.shape}")
-    print(f"Reshaped X_test:  {X_test.shape}")
-    return X_train, X_test, n_sensors
+    X_train = X_train_flat.reshape(-1, window_samples, n_sensors).astype(np.float32)
+    X_test  = X_test_flat.reshape( -1, window_samples, n_sensors).astype(np.float32)
+    return X_train, X_test
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--data-directory',  type=str,   required=True)
-    parser.add_argument('--epochs',          type=int,   required=True)
-    parser.add_argument('--learning-rate',   type=float, required=True)
-    parser.add_argument('--out-directory',   type=str,   required=True)
-    parser.add_argument('--model-type',      type=str,   default='LSTM')
-    parser.add_argument('--hidden-size',     type=int,   default=12)
-    parser.add_argument('--n-layers',        type=int,   default=1)
-    parser.add_argument('--skip-connection', type=int,   default=0)
-    parser.add_argument('--esr-weight',      type=float, default=0.75)
-    parser.add_argument('--dc-weight',       type=float, default=0.25)
-    parser.add_argument('--pre-filt',        type=str,   default='awlp')
-    args, _ = parser.parse_known_args()
-
-    print(f"AIDA-X custom block: {args.epochs} epochs, lr={args.learning_rate}")
-    print(f"Data directory: {args.data_directory}")
-    print(f"Out  directory: {args.out_directory}")
-
-    # 1. Load & reshape EI feature matrices
-    try:
-        X_train, X_test, n_sensors = load_ei_features(args.data_directory)
-    except Exception as e:
-        print(f"Failed to load Edge Impulse features: {e}")
-        return 1
-
-    # 2. Split axes: X = input + params, y = target (last axis)
-    N = n_sensors - 2   # number of param channels
-    X_tr = X_train[:, :, :N + 1]   # (n_win, win_samples, 1+N)
-    y_tr = X_train[:, :, N + 1:]   # (n_win, win_samples, 1)
-    X_te = X_test[:, :, :N + 1]
-    y_te = X_test[:, :, N + 1:]
-    print(f"X_train: {X_tr.shape}, y_train: {y_tr.shape}")
-    print(f"X_test:  {X_te.shape}, y_test:  {y_te.shape}")
-
-    # Flatten pre-windowed EI arrays from (n_win, win_samples, ch) to
-    # (n_win * win_samples, ch) so train.py's _segment call works correctly.
-    X_tr_flat = X_tr.reshape(-1, X_tr.shape[2])
-    y_tr_flat = y_tr.reshape(-1, y_tr.shape[2])
-    X_te_flat = X_te.reshape(-1, X_te.shape[2])
-    y_te_flat = y_te.reshape(-1, y_te.shape[2])
-
-    # 3. Build experiment directory structure expected by core
-    exp_dir = "/tmp/ei_experiment"
-    os.makedirs(exp_dir, exist_ok=True)
-
-    # Write numpy splits into the experiment dataset dir
+def write_dataset(X_train, X_test, n_params: int, exp_dir: str):
+    """Splits input/param/target axes and writes .npy splits the trainer expects."""
     dataset_dir = Path(exp_dir) / "dataset"
     dataset_dir.mkdir(parents=True, exist_ok=True)
-    np.save(dataset_dir / "x_train.npy", X_tr_flat)
-    np.save(dataset_dir / "y_train.npy", y_tr_flat)
-    np.save(dataset_dir / "x_val.npy",   X_te_flat)
-    np.save(dataset_dir / "y_val.npy",   y_te_flat)
-    np.save(dataset_dir / "x_test.npy",  X_te_flat)
-    np.save(dataset_dir / "y_test.npy",  y_te_flat)
 
-    total_train_samples = X_tr_flat.shape[0]
+    # Axes: [input_audio, param_0 ... param_n, target_audio]
+    n_in = 1 + n_params
+    X_tr = X_train[:, :, :n_in].reshape(-1, n_in)
+    y_tr = X_train[:, :, n_in:].reshape(-1, 1)
+    X_te = X_test[:, :, :n_in].reshape(-1, n_in)
+    y_te = X_test[:, :, n_in:].reshape(-1, 1)
+
+    np.save(dataset_dir / "x_train.npy", X_tr)
+    np.save(dataset_dir / "y_train.npy", y_tr)
+    np.save(dataset_dir / "x_val.npy",   X_te)
+    np.save(dataset_dir / "y_val.npy",   y_te)
+    np.save(dataset_dir / "x_test.npy",  X_te)
+    np.save(dataset_dir / "y_test.npy",  y_te)
+
     manifest = {
-        "input_channels": N + 1,
-        "samplerate": 48000,
-        "pieces": {"train": [total_train_samples]},
+        "input_channels": n_in,
+        "samplerate": 48000,   # overridden from config at runtime; written for reference
+        "pieces": {"train": [X_tr.shape[0]]},
     }
     with open(dataset_dir / "manifest.json", "w") as f:
         json.dump(manifest, f)
 
-    # 4. Build v2 config
-    cfg = {
-        "version": 2,
-        "model_config": {
-            "model": "SimpleRNN",
-            "unit_type": args.model_type,
-            "hidden_size": args.hidden_size,
-            "num_layers": args.n_layers,
-            "loss_functions": {"esr": args.esr_weight, "dc": args.dc_weight},
-            "pre_filt": args.pre_filt,
-            "samplerate": 48000,
-            "normalization": True,
-            "skip": args.skip_connection == 1,
-        },
-        "params": {"n": N, "datasets": [], "ei_mode": True},
-        "training": {
-            "epochs": args.epochs,
-            "learning_rate": args.learning_rate,
-            "batch_size": 8,
-            # Each EI window is EI_WINDOW_SAMPLES long; use that as the segment
-            # length so _segment cuts exactly one segment per window.
-            "segment_length": EI_WINDOW_SAMPLES,
-            "warmup_length": 100,
-            "tbptt_interval": min(2048, EI_WINDOW_SAMPLES),
-        },
-        "metadata": {"name": "ei_aida_x"},
-    }
-    cfg_path = os.path.join(exp_dir, "config.json")
-    with open(cfg_path, "w") as f:
-        json.dump(cfg, f)
+    print(f"X_train: {X_tr.shape}, y_train: {y_tr.shape}")
+    print(f"X_test:  {X_te.shape}, y_test:  {y_te.shape}")
 
-    # Mark prepare phase as done so cli.py train runs directly.
-    # state["phases"] must be a dict (not a list) for mark_complete to work.
-    with open(os.path.join(exp_dir, "state.json"), "w") as f:
+
+def build_config(base_cfg_path: str, args: argparse.Namespace, n_params: int, exp_dir: str):
+    """Loads the base config and applies EI CLI overrides, then writes it to exp_dir."""
+    with open(base_cfg_path) as f:
+        cfg = json.load(f)
+
+    if "model_config" not in cfg:
+        raise ValueError(f"{base_cfg_path} is not a v2 config (missing 'model_config')")
+
+    # EI CLI overrides — only parameters exposed in parameters.json
+    mc = cfg["model_config"]
+    mc["unit_type"] = args.model_type
+    mc["hidden_size"] = args.hidden_size
+    mc["num_layers"] = args.n_layers
+    mc["skip"] = args.skip_connection == 1
+    mc["loss_functions"] = {"esr": args.esr_weight, "dc": args.dc_weight}
+    mc["pre_filt"] = args.pre_filt
+
+    tr = cfg.setdefault("training", {})
+    tr["epochs"] = args.epochs
+    tr["learning_rate"] = args.learning_rate
+
+    # Mark as EI mode so ParamsConfig.validate() skips the dataset entries check
+    cfg["params"] = {"n": n_params, "datasets": [], "ei_mode": True}
+
+    cfg_path = Path(exp_dir) / "config.json"
+    with open(cfg_path, "w") as f:
+        json.dump(cfg, f, indent=2)
+    return str(cfg_path)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-directory",  required=True)
+    parser.add_argument("--out-directory",   required=True)
+    parser.add_argument("--config",          default=DEFAULT_CONFIG,
+                        help="v2 experiment config; sets samplerate, batch_size, etc.")
+    # EI-exposed parameters (subset of TrainingConfig / model_config)
+    parser.add_argument("--epochs",          type=int,   default=100)
+    parser.add_argument("--learning-rate",   type=float, default=5e-3)
+    parser.add_argument("--model-type",      type=str,   default="LSTM")
+    parser.add_argument("--hidden-size",     type=int,   default=12)
+    parser.add_argument("--n-layers",        type=int,   default=1)
+    parser.add_argument("--skip-connection", type=int,   default=0)
+    parser.add_argument("--esr-weight",      type=float, default=0.75)
+    parser.add_argument("--dc-weight",       type=float, default=0.25)
+    parser.add_argument("--pre-filt",        type=str,   default="awlp")
+    args, _ = parser.parse_known_args()
+
+    print(f"AIDA-X EI block: config={args.config} epochs={args.epochs} lr={args.learning_rate}")
+
+    # Read window dimensions from the base config so they match the dataset
+    with open(args.config) as f:
+        base_cfg = json.load(f)
+    tr_cfg = base_cfg.get("training", {})
+    window_samples = tr_cfg.get("segment_length", 24000)
+    samplerate     = base_cfg.get("model_config", {}).get("samplerate", 48000)
+    n_params       = base_cfg.get("params", {}).get("n", 0)
+    n_sensors      = 1 + n_params + 1   # input + params + target
+
+    print(f"window={window_samples} samples ({1000*window_samples/samplerate:.0f} ms @ {samplerate} Hz), "
+          f"n_params={n_params}, n_sensors={n_sensors}")
+
+    X_train, X_test = load_ei_features(args.data_directory, window_samples, n_sensors)
+
+    for subdir in ("dataset", "checkpoints", "logs", "artifacts"):
+        os.makedirs(os.path.join(EXP_DIR, subdir), exist_ok=True)
+
+    write_dataset(X_train, X_test, n_params, EXP_DIR)
+
+    cfg_path = build_config(args.config, args, n_params, EXP_DIR)
+
+    # Mark prepare as done so cli.py train runs directly on pre-split arrays
+    with open(os.path.join(EXP_DIR, "state.json"), "w") as f:
         json.dump({"phases": {"prepare": {"completed_at": "ei"}}}, f)
 
-    # Create all subdirs the experiment expects (normally done by Experiment.create)
-    for subdir in ("dataset", "checkpoints", "logs", "artifacts"):
-        os.makedirs(os.path.join(exp_dir, subdir), exist_ok=True)
-
-    # 5. Call core CLI
     sys.path.insert(0, "/app")
     import core.cli as cli
 
-    print("=== Starting training ===")
-    rc = cli.main(["train", "--experiment", exp_dir])
+    print("=== train ===")
+    rc = cli.main(["train", "--experiment", EXP_DIR])
     if rc != 0:
-        print("Training failed")
         return rc
 
-    print("=== Starting export ===")
-    rc = cli.main(["export", "--experiment", exp_dir])
+    print("=== export ===")
+    rc = cli.main(["export", "--experiment", EXP_DIR])
     if rc != 0:
-        print("Export failed")
         return rc
 
-    # 6. Copy artifacts to out-directory so EI can pick them up
     os.makedirs(args.out_directory, exist_ok=True)
-    artifacts_dir = os.path.join(exp_dir, "artifacts")
-    for f in glob.glob(os.path.join(artifacts_dir, "*")):
+    for f in glob.glob(os.path.join(EXP_DIR, "artifacts", "*")):
         shutil.copy(f, args.out_directory)
-        print(f"Copied {os.path.basename(f)} -> {args.out_directory}")
-    # Also copy best checkpoint
-    best = os.path.join(exp_dir, "checkpoints", "best.pt")
+        print(f"  {os.path.basename(f)} -> {args.out_directory}")
+
+    best = os.path.join(EXP_DIR, "checkpoints", "best.pt")
     if os.path.exists(best):
         shutil.copy(best, args.out_directory)
-        print(f"Copied best.pt -> {args.out_directory}")
 
-    # Write dummy TFLite so EI's profiler doesn't error on missing file.
-    # The model is a trivial ABS op and carries no meaningful latency data;
-    # real inference runs on RTNeural, not TFLite.
-    tflite_path = os.path.join(args.out_directory, "model.tflite")
-    with open(tflite_path, "wb") as f:
+    with open(os.path.join(args.out_directory, "model.tflite"), "wb") as f:
         f.write(base64.b64decode(_DUMMY_TFLITE_B64))
-    print(f"Wrote dummy model.tflite -> {args.out_directory}")
 
-    print("Done!")
     return 0
 
 
