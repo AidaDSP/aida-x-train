@@ -385,221 +385,152 @@ def generate_config_file(num_params, num_samples, experiment_name, input_path, p
 
     return json_str
 
-def generate_edge_impulse_dataset(config_path):
+def generate_edge_impulse_dataset(config_path, out_dir=None):
+    """Generate an Edge Impulse Data Acquisition JSON dataset from real recordings.
+
+    Reads a v2 experiment config, loads each (input, target) recording pair,
+    applies the CSV region split, and writes one EI JSON file per segment per
+    dataset entry.  The JSON format matches the EI Data Acquisition spec:
+
+        {
+            "protected": {"ver": "v1", "alg": "HS256", "iat": <unix>},
+            "signature": "0000...0000",
+            "payload": {
+                "device_name": ..., "device_type": ...,
+                "interval_ms": <1000/sr>,
+                "sensors": [{"name": "input_audio", "units": "wav"}, ...],
+                "values": [[x0, p0, ..., y0], ...]
+            }
+        }
+
+    Files are named  <entry_idx>_<param_label>_{train,test}.json  and placed
+    under  <out_dir>/training/  and  <out_dir>/testing/.
+
+    Returns the output directory path.
     """
-    Generate Edge Impulse dataset from config file with multi-channel WAV files.
-    Channel layout depends on number of parameters (n):
-    - If n=0: 2 channels (Dry, Target)
-    - If n=1: 3 channels (Dry, Param1, Target)
-    - If n=2: 4 channels (Dry, Param1, Param2, Target)
-    - etc.
-    Total channels = 2 + n
+    import json as _json
+    import time as _time
+    import soundfile as _sf
 
-    Args:
-        config_path (str): Path to the JSON config file
+    with open(config_path) as f:
+        config = _json.load(f)
 
-    Returns:
-        str: Path to generated info.labels file
-    """
-    import json
-    import soundfile as sf
+    if "model_config" not in config:
+        raise ValueError(f"{config_path} is not a v2 config (missing model_config)")
 
-    # Get project root directory
-    project_root = os.path.dirname(os.path.dirname(__file__))
+    params_cfg   = config.get("params", {})
+    n_params     = params_cfg.get("n", 0)
+    datasets     = params_cfg.get("datasets", [])
+    csv_path_cfg = params_cfg.get("csv", "")
+    samplerate   = int(config.get("model_config", {}).get("samplerate", 48000))
 
-    # Read config file
-    with open(config_path, 'r') as f:
-        config = json.load(f)
+    param_names = sorted(datasets[0]["params"].keys()) if datasets and datasets[0].get("params") else []
 
-    # Extract params section
-    params = config.get('params', {})
-    n_params = params.get('n', 0) # Number of parameters
-    datasets = params.get('datasets', [])
-    csv_path = params.get('csv', '')
+    sensors = [{"name": "input_audio", "units": "wav"}]
+    for name in param_names:
+        sensors.append({"name": name, "units": "scalar"})
+    sensors.append({"name": "target_audio", "units": "wav"})
 
-    # Create output directories for training and testing
-    base_dir = os.path.join(project_root, "dataset", "edgeimpulse")
-    train_dir = os.path.join(base_dir, "training")
-    test_dir = os.path.join(base_dir, "testing")
+    if out_dir is None:
+        out_dir = os.path.join(os.path.dirname(os.path.dirname(config_path)),
+                               "dataset", "edgeimpulse")
+    train_dir = os.path.join(out_dir, "training")
+    test_dir  = os.path.join(out_dir, "testing")
     os.makedirs(train_dir, exist_ok=True)
-    os.makedirs(test_dir, exist_ok=True)
+    os.makedirs(test_dir,  exist_ok=True)
 
-    # Initialize info.labels structure according to Edge Impulse format
-    info_labels = {
-        "version": 1,
-        "files": []
-    }
+    total_train = total_test = 0
 
-    # Process each dataset entry
-    for param_idx, dataset in enumerate(datasets):
-        input_path = dataset.get('input', '')
-        target_path = dataset.get('target', '')
-
+    for entry_idx, entry in enumerate(datasets):
+        input_path  = entry.get("input",  "")
+        target_path = entry.get("target", "")
+        param_vals  = entry.get("params", {})
         if not input_path or not target_path:
             continue
 
-        # Extract parameter values (excluding 'input' and 'target' keys)
-        param_values = []
-        for key, value in dataset.items():
-            if key not in ['input', 'target'] and isinstance(value, (int, float)):
-                param_values.append(float(value))
+        param_label = "_".join(f"{k}{v}" for k, v in sorted(param_vals.items())) or str(entry_idx)
 
-        # Use first parameter value for filename (or param_idx if no params)
-        param_label = f"{param_values[0]:.1f}" if param_values else f"{param_idx}"
+        inp_data, inp_sr  = _sf.read(input_path,  dtype="float32", always_2d=False)
+        tgt_data, tgt_sr  = _sf.read(target_path, dtype="float32", always_2d=False)
+        if inp_data.ndim > 1: inp_data = inp_data[:, 0]
+        if tgt_data.ndim > 1: tgt_data = tgt_data[:, 0]
 
-        # Load audio files
-        try:
-            input_data, input_sr = sf.read(input_path)
-            target_data, target_sr = sf.read(target_path)
-        except Exception as e:
-            print(f"Error loading audio files: {e}")
-            continue
+        # Resample to config samplerate if needed
+        if inp_sr != samplerate:
+            import librosa as _lr
+            inp_data = _lr.resample(inp_data, orig_sr=inp_sr, target_sr=samplerate)
+        if tgt_sr != samplerate:
+            import librosa as _lr
+            tgt_data = _lr.resample(tgt_data, orig_sr=tgt_sr, target_sr=samplerate)
 
-        # Ensure sample rates match
-        if input_sr != target_sr:
-            print(f"Warning: Sample rate mismatch for param {param_idx}. Input: {input_sr}, Target: {target_sr}")
-            continue
+        n = min(len(inp_data), len(tgt_data))
+        inp_data = inp_data[:n]
+        tgt_data = tgt_data[:n]
 
-        # Load CSV info if available
-        if csv_path and os.path.exists(csv_path):
-            csv_info = convert_csv_to_info(csv_path)
+        # Determine train/test bounds from CSV or fall back to 80/20
+        csv_path = csv_path_cfg if csv_path_cfg and os.path.exists(csv_path_cfg) else ""
+        if csv_path:
+            info = convert_csv_to_info(csv_path)
+            train_bounds, test_bounds = parse_info(info)
+            # convert sample indices from native rate to config rate
+            if inp_sr != samplerate:
+                scale = samplerate / inp_sr
+                train_bounds = [(k, (int(s*scale), int(e*scale))) for k, (s,e) in train_bounds]
+                test_bounds  = [(k, (int(s*scale), int(e*scale))) for k, (s,e) in test_bounds]
         else:
-            # If no CSV, treat entire file as single segment
-            csv_info = {"full_audio": [0, len(input_data)]}
+            train_bounds = []
+            test_bounds  = []
 
-        # Separate train and test segments based on CSV tags
-        train_segments, test_segments = parse_info(csv_info)
+        if not train_bounds and not test_bounds:
+            split = int(n * 0.8)
+            train_bounds = [("train", (0, split))]
+            test_bounds  = [("test",  (split, n))]
 
-        # If no explicit train/test split found, use 80/20 split
-        if not train_segments and not test_segments:
-            all_segments = [(name, bounds) for name, bounds_list in csv_info.items()
-                           for bounds in bounds_list]
-            split_point = int(len(all_segments) * 0.8)
-            train_segments = all_segments[:split_point] if split_point > 0 else all_segments
-            test_segments = all_segments[split_point:] if split_point < len(all_segments) else all_segments[-1:]
+        def _write_segment(bounds, category, dir_path, idx_label):
+            nonlocal total_train, total_test
+            segs_in  = []
+            segs_tgt = []
+            for _, (s, e) in bounds:
+                s, e = max(0, s), min(n, e)
+                if e > s:
+                    segs_in.append(inp_data[s:e])
+                    segs_tgt.append(tgt_data[s:e])
+            if not segs_in:
+                return
+            x = np.concatenate(segs_in).astype(np.float32)
+            y = np.concatenate(segs_tgt).astype(np.float32)
+            m = min(len(x), len(y))
 
-        # Generate training file
-        train_input_segments = []
-        train_target_segments = []
-        for segment_name, bounds in train_segments:
-            start, end = bounds
-            train_input_segments.append(input_data[start:end])
-            train_target_segments.append(target_data[start:end])
+            cols = [x[:m].tolist()]
+            for pname in param_names:
+                cols.append([float(param_vals.get(pname, 0.0))] * m)
+            cols.append(y[:m].tolist())
+            values = list(zip(*cols))  # (m, n_sensors)
 
-        if train_input_segments:
-            train_input_audio = np.concatenate(train_input_segments)
-            train_target_audio = np.concatenate(train_target_segments)
-
-            # Ensure input is mono (1D array) and target is mono
-            if len(train_input_audio.shape) > 1:
-                train_input_audio = train_input_audio[:, 0]
-            if len(train_target_audio.shape) > 1:
-                train_target_audio = train_target_audio[:, 0]
-
-            # Ensure both have same length
-            min_len = min(len(train_input_audio), len(train_target_audio))
-            train_input_audio = train_input_audio[:min_len]
-            train_target_audio = train_target_audio[:min_len]
-
-            # Create multi-channel WAV: [Dry, Param1, Param2, ..., ParamN, Target]
-            # Total channels = 2 + n_params
-            num_channels = 2 + n_params
-            multichannel_audio = np.zeros((min_len, num_channels), dtype=np.float32)
-            multichannel_audio[:, 0] = train_input_audio # Channel 0: Dry (input)
-
-            # Fill parameter channels (1 to n_params) with DC values
-            for i in range(n_params):
-                param_val = param_values[i] if i < len(param_values) else 0.0
-                multichannel_audio[:, i + 1] = param_val
-
-            multichannel_audio[:, -1] = train_target_audio # Last channel: Target
-
-            # Save training file
-            train_file = f"training/param_{param_label}_train.wav"
-            sf.write(os.path.join(base_dir, train_file), multichannel_audio, input_sr, subtype='PCM_32')
-
-            # Add to info.labels
-            info_labels["files"].append({
-                "path": train_file,
-                "name": os.path.basename(train_file),
-                "category": "training",
-                "label": {
-                    "type": "label",
-                    "label": f"param_{param_label}"
+            payload = {
+                "protected": {"ver": "v1", "alg": "HS256", "iat": int(_time.time())},
+                "signature": "0" * 64,
+                "payload": {
+                    "device_name":  "AIDA-X_CAPTURE",
+                    "device_type":  "AIDA-X_TRAINER",
+                    "interval_ms":  1000.0 / samplerate,
+                    "sensors":      sensors,
+                    "values":       [list(row) for row in values],
                 },
-                "metadata": {
-                    "sampleRate": input_sr,
-                    "channels": num_channels,
-                    "param_index": param_idx,
-                    "param_values": param_values if param_values else []
-                }
-            })
+            }
+            fname = f"{idx_label}_{param_label}_{category}.json"
+            fpath = os.path.join(dir_path, fname)
+            with open(fpath, "w") as f:
+                _json.dump(payload, f)
+            if category == "train":
+                total_train += 1
+            else:
+                total_test += 1
+            print(f"  {fname}  ({m} samples)")
 
-        # Generate testing file
-        test_input_segments = []
-        test_target_segments = []
-        for segment_name, bounds in test_segments:
-            start, end = bounds
-            test_input_segments.append(input_data[start:end])
-            test_target_segments.append(target_data[start:end])
+        _write_segment(train_bounds, "train", train_dir, entry_idx)
+        _write_segment(test_bounds,  "test",  test_dir,  entry_idx)
 
-        if test_input_segments:
-            test_input_audio = np.concatenate(test_input_segments)
-            test_target_audio = np.concatenate(test_target_segments)
-
-            # Ensure input is mono (1D array) and target is mono
-            if len(test_input_audio.shape) > 1:
-                test_input_audio = test_input_audio[:, 0]
-            if len(test_target_audio.shape) > 1:
-                test_target_audio = test_target_audio[:, 0]
-
-            # Ensure both have same length
-            min_len = min(len(test_input_audio), len(test_target_audio))
-            test_input_audio = test_input_audio[:min_len]
-            test_target_audio = test_target_audio[:min_len]
-
-            # Create multi-channel WAV: [Dry, Param1, Param2, ..., ParamN, Target]
-            # Total channels = 2 + n_params
-            num_channels = 2 + n_params
-            multichannel_audio = np.zeros((min_len, num_channels), dtype=np.float32)
-            multichannel_audio[:, 0] = test_input_audio # Channel 0: Dry (input)
-
-            # Fill parameter channels (1 to n_params) with DC values
-            for i in range(n_params):
-                param_val = param_values[i] if i < len(param_values) else 0.0
-                multichannel_audio[:, i + 1] = param_val
-
-            multichannel_audio[:, -1] = test_target_audio # Last channel: Target
-
-            # Save testing file
-            test_file = f"testing/param_{param_label}_test.wav"
-            sf.write(os.path.join(base_dir, test_file), multichannel_audio, input_sr, subtype='PCM_32')
-
-            # Add to info.labels
-            info_labels["files"].append({
-                "path": test_file,
-                "name": os.path.basename(test_file),
-                "category": "testing",
-                "label": {
-                    "type": "label",
-                    "label": f"param_{param_label}"
-                },
-                "metadata": {
-                    "sampleRate": input_sr,
-                    "channels": num_channels,
-                    "param_index": param_idx,
-                    "param_values": param_values if param_values else []
-                }
-            })
-
-    # Save info.labels file
-    info_labels_path = os.path.join(base_dir, "info.labels")
-    with open(info_labels_path, 'w') as f:
-        json.dump(info_labels, f, indent=2)
-
-    print(f"Generated Edge Impulse dataset in {base_dir}")
-    print(f"Total files: {len(info_labels['files'])}")
-    print(f"Training files: {len([f for f in info_labels['files'] if f['category'] == 'training'])}")
-    print(f"Testing files: {len([f for f in info_labels['files'] if f['category'] == 'testing'])}")
-
-    return info_labels_path
+    print(f"EI dataset written to {out_dir}  "
+          f"({total_train} train, {total_test} test files)")
+    return out_dir
