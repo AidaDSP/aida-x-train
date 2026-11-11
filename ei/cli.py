@@ -92,25 +92,6 @@ def _patch(path: str, body: Any) -> Any:
         return json.loads(r.read())
 
 
-def _upload_npy(path: str, category: str, label: str) -> None:
-    """Upload a pre-split .npy array to EI ingestion."""
-    url = f"https://ingestion.edgeimpulse.com/api/{category}/files"
-    with open(path, "rb") as f:
-        data = f.read()
-    req = urllib.request.Request(
-        url, data=data, method="POST",
-        headers={
-            "x-api-key": _api_key(),
-            "x-file-name": Path(path).name,
-            "x-label": label,
-            "Content-Type": "application/octet-stream",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req) as r:
-            print(f"  OK  {Path(path).name}")
-    except urllib.error.HTTPError as e:
-        raise SystemExit(f"Upload failed: HTTP {e.code} {e.read().decode()}")
 
 
 # ---------------------------------------------------------------------------
@@ -209,34 +190,69 @@ def cmd_configure_dsp(args):
 
 
 def cmd_prepare(args):
-    """Runs core prepare phase to produce train/val .npy splits."""
-    cfg = _load_config(args.config)
+    """Generates EI Data Acquisition JSON files from real recordings."""
     exp_dir = Path(args.experiment)
+    ei_dir  = exp_dir / "ei_dataset"
     exp_dir.mkdir(parents=True, exist_ok=True)
 
     sys.path.insert(0, str(Path(__file__).parent.parent))
-    import core.cli as cli
+    from utils.dataset import generate_edge_impulse_dataset
 
-    rc = cli.main(["prepare", "--experiment", str(exp_dir), "--config", args.config])
-    if rc != 0:
-        raise SystemExit(f"prepare failed (exit {rc})")
-    print(f"Dataset prepared in {exp_dir}/dataset/")
+    out = generate_edge_impulse_dataset(args.config, out_dir=str(ei_dir))
+    print(f"EI dataset written to {out}")
 
 
 def cmd_upload(args):
-    """Uploads prepared .npy splits to EI."""
-    exp_dir = Path(args.experiment)
-    dataset_dir = exp_dir / "dataset"
-    if not dataset_dir.exists():
-        raise SystemExit(f"No dataset found at {dataset_dir}. Run prepare first.")
+    """Uploads EI JSON files to EI ingestion API."""
+    exp_dir  = Path(args.experiment)
+    ei_dir   = exp_dir / "ei_dataset"
+    if not ei_dir.exists():
+        raise SystemExit(f"No EI dataset at {ei_dir}. Run prepare first.")
 
     pid = _project_id()
     print(f"Uploading to project {pid}")
-    for split, category in [("train", "training"), ("val", "testing")]:
-        npy = dataset_dir / f"x_{split}.npy"
-        if npy.exists():
-            _upload_npy(str(npy), category, split)
-    print("Upload complete. Regenerate features in Studio before training.")
+
+    ok = err = 0
+    for category, subdir in [("training", "training"), ("testing", "testing")]:
+        for json_file in sorted((ei_dir / subdir).glob("*.json")):
+            url = f"https://ingestion.edgeimpulse.com/api/{category}/data"
+            with open(json_file, "rb") as f:
+                data = f.read()
+            req = urllib.request.Request(
+                url, data=data, method="POST",
+                headers={
+                    "x-api-key": _api_key(),
+                    "x-file-name": json_file.name,
+                    "x-label": json_file.stem,
+                    "Content-Type": "application/json",
+                },
+            )
+            try:
+                with urllib.request.urlopen(req) as r:
+                    print(f"  OK  {json_file.name}")
+                    ok += 1
+            except urllib.error.HTTPError as e:
+                print(f"  ERR {json_file.name}: HTTP {e.code} {e.read().decode()}")
+                err += 1
+
+    print(f"Upload done: {ok} OK, {err} failed")
+    if err:
+        raise SystemExit("Some uploads failed.")
+
+
+def cmd_generate_features(args):
+    """Triggers EI DSP feature generation job and waits for it."""
+    pid    = _project_id()
+    dsp_id = _find_dsp_block(pid)
+    print(f"Generating features for DSP block {dsp_id}")
+    result = _post(f"/api/{pid}/jobs/generate-features", {"dspId": dsp_id})
+    if not result.get("success"):
+        raise SystemExit(f"Failed to start feature generation: {result}")
+    job_id = result.get("id")
+    print(f"Feature job started: {job_id}")
+    poll_args = argparse.Namespace(job_id=job_id, poll=True)
+    cmd_status(poll_args)
+    print("Features ready.")
 
 
 def cmd_train(args):
@@ -310,7 +326,7 @@ def cmd_download(args):
 
 
 def cmd_run(args):
-    """Full pipeline: configure-dsp -> prepare -> upload -> train -> poll -> download."""
+    """Full pipeline: configure-dsp -> prepare -> upload -> generate-features -> train -> poll -> download."""
     print("=== configure-dsp ===")
     cmd_configure_dsp(args)
 
@@ -319,6 +335,9 @@ def cmd_run(args):
 
     print("\n=== upload ===")
     cmd_upload(args)
+
+    print("\n=== generate-features ===")
+    cmd_generate_features(args)
 
     print("\n=== train ===")
     job_id = cmd_train(args)
@@ -355,8 +374,9 @@ def build_parser():
 
     with_config(with_experiment(sub.add_parser("run",           help="full pipeline")))
     with_config(sub.add_parser("configure-dsp", help="set DSP axes from config"))
-    with_config(with_experiment(sub.add_parser("prepare",       help="run core prepare phase")))
-    with_experiment(sub.add_parser("upload",    help="upload prepared splits to EI"))
+    with_config(with_experiment(sub.add_parser("prepare",       help="generate EI JSON dataset from recordings")))
+    with_experiment(sub.add_parser("upload",    help="upload EI JSON files to EI ingestion"))
+    sub.add_parser("generate-features",         help="trigger DSP feature generation job")
     with_config(sub.add_parser("train",         help="start EI training job"))
 
     st = sub.add_parser("status", help="poll job status")
@@ -371,13 +391,14 @@ def build_parser():
 def main():
     args = build_parser().parse_args()
     dispatch = {
-        "run":           cmd_run,
-        "configure-dsp": cmd_configure_dsp,
-        "prepare":       cmd_prepare,
-        "upload":        cmd_upload,
-        "train":         cmd_train,
-        "status":        cmd_status,
-        "download":      cmd_download,
+        "run":               cmd_run,
+        "configure-dsp":     cmd_configure_dsp,
+        "prepare":           cmd_prepare,
+        "upload":            cmd_upload,
+        "generate-features": cmd_generate_features,
+        "train":             cmd_train,
+        "status":            cmd_status,
+        "download":          cmd_download,
     }
     dispatch[args.command](args)
 
