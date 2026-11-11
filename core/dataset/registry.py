@@ -214,7 +214,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("registry", type=Path, help="the registry .py module")
     parser.add_argument("--root", help="replaces the registry's recordings root")
-    parser.add_argument("--out", type=Path, default=Path("Configs/imported"))
+    parser.add_argument("--out", type=Path, default=Path("configs/imported"))
     parser.add_argument("--select", nargs="*", help="entry names; default is all")
     parser.add_argument(
         "--architecture",
