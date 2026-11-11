@@ -7,129 +7,161 @@ This directory contains the Edge Impulse compatibility layer for aida-x-train.
 | file | purpose |
 |------|---------|
 | `train.py` | Container entrypoint — EI calls this when a training job starts |
-| `upload.py` | Upload a dataset directory to an EI project |
-| `dataset.py` | EI dataset preparation phase (used by the CLI `ei` subcommand) |
-| `parameters.json` | EI block parameter schema (exposed in Studio UI) |
+| `cli.py` | Local CLI — drives the full EI pipeline from a v2 config via API |
+| `upload.py` | Low-level upload helper (used by `cli.py upload`) |
+| `dataset.py` | Stub — EI packaging not wired to the new CLI yet |
+| `parameters.json` | EI block parameter schema (all 16 params exposed in Studio UI) |
 
 ---
 
 ## Prerequisites
 
-```
-export EI_STUDIO_API_KEY=<your project-level API key>
+```bash
+export EI_STUDIO_API_KEY=<project-level API key>
 export EI_PROJECT_ID=836188
 ```
 
-The API key lives in Studio → Project → Dashboard → Keys → Add new API key.
+The API key lives in Studio → Dashboard → Keys → Add new API key.
 
 ---
 
-## Workflow overview
+## Data flow
 
 ```
-1. Configure DSP block axes
-2. Generate (or record) a dataset
-3. Upload dataset to EI
-4. Start training from Studio UI   ← manual step, API not available on free plan
-5. Download model.aidax from job artifacts
+real recordings (WAV + CSV)
+      ↓  ei/cli.py prepare   (utils/dataset.py:generate_edge_impulse_dataset)
+EI Data Acquisition JSON files   ← one per segment per dataset entry
+      ↓  ei/cli.py upload    (EI ingestion API)
+EI Studio raw data store
+      ↓  ei/cli.py generate-features  (EI DSP block, POST /jobs/generate-features)
+X_split_{train,test}.npy   ← (n_windows, window_samples * n_sensors) float32
+      ↓  EI passes these to ei/train.py at job start
+model.aidax
+      ↓  ei/cli.py download
+local artifacts/
 ```
+
+The JSON format is the EI Data Acquisition spec:
+
+```json
+{
+  "protected": {"ver": "v1", "alg": "HS256", "iat": 1234567890},
+  "signature": "0000...0000",
+  "payload": {
+    "device_name": "AIDA-X_CAPTURE",
+    "device_type": "AIDA-X_TRAINER",
+    "interval_ms": 0.02267573696145124,
+    "sensors": [
+      {"name": "input_audio", "units": "wav"},
+      {"name": "param_0",     "units": "scalar"},
+      {"name": "target_audio","units": "wav"}
+    ],
+    "values": [[x0, p0, y0], [x1, p0, y1], ...]
+  }
+}
+```
+
+Sensor layout: `[input_audio, param_0 ... param_n, target_audio]`.
+For a snapshot model (`n=0`) only `input_audio` and `target_audio` are present.
 
 ---
 
-## 1. Configure DSP block axes
+## Finding block IDs
 
-The Raw Data DSP block must know the sensor axes so it preserves all channels.
-Run once per project (or after adding/removing parameters):
+DSP and learn block IDs are project-specific. Retrieve them once:
 
 ```bash
-python3 - << 'EOF'
-import urllib.request, json, os
-
-API_KEY    = os.environ["EI_STUDIO_API_KEY"]
-PROJECT_ID = os.environ.get("EI_PROJECT_ID", "836188")
-DSP_BLOCK  = 35   # Raw Data block ID — check Studio → Impulse Design → DSP block
-
-axes = ["input_audio", "param_vol", "param_gain", "target_audio"]
-
-url  = f"https://studio.edgeimpulse.com/v1/api/{PROJECT_ID}/dsp/{DSP_BLOCK}"
-body = json.dumps({"axes": axes}).encode()
-req  = urllib.request.Request(url, data=body, method="PATCH",
-           headers={"x-api-key": API_KEY, "Content-Type": "application/json"})
+python3 - <<'EOF'
+import os, json, urllib.request
+API_KEY = os.environ["EI_STUDIO_API_KEY"]
+PID     = os.environ["EI_PROJECT_ID"]
+req = urllib.request.Request(
+    f"https://studio.edgeimpulse.com/v1/api/{PID}/impulse",
+    headers={"x-api-key": API_KEY}
+)
 with urllib.request.urlopen(req) as r:
-    print(r.read().decode())
+    imp = json.loads(r.read())["impulse"]
+print("DSP blocks:")
+for b in imp.get("dspBlocks", []):
+    print(f"  id={b['id']}  type={b.get('type')}  name={b.get('name','')}")
+print("Learn blocks:")
+for b in imp.get("learnBlocks", []):
+    print(f"  id={b['id']}  type={b.get('type')}  name={b.get('name','')}")
 EOF
 ```
 
-For a 1-param model use `["input_audio", "param_vol", "target_audio"]`.
-
----
-
-## 2. Generate a synthetic dataset
+Then override auto-detection if needed:
 
 ```bash
-python3 -m core generate-dataset \
-    --out-directory /tmp/ei_dataset \
-    --num-params 2 \
-    --param-names param_vol param_gain
-```
-
-This creates `synth_param_vol_*_param_gain_*_{train,test}.json` files — 25 train
-+ 25 test for the default 5-step grid (5×5 Cartesian product).
-
-For a real capture dataset see `core/dataset/signals.py` (`createTestFile_v1`)
-and the CSV region workflow in `core/dataset/prepare.py`.
-
----
-
-## 3. Upload dataset
-
-```bash
-EI_STUDIO_API_KEY=$EI_STUDIO_API_KEY \
-python3 ei/upload.py --dataset-dir /tmp/ei_dataset --project-id 836188
-```
-
-After uploading, go to Studio → Data acquisition and verify the samples appear
-with 4 axes (or 3 for 1-param). Then go to **Impulse Design → DSP block →
-Save parameters → Generate features** to regenerate the feature cache.
-
----
-
-## 4. Start training
-
-**Free Developer plan**: the `/retrain` API endpoint exists but is not available
-on the free tier. Training must be started manually:
-
-1. Studio → **Impulse Design → AIDA-X: Real-Time Guitar Effects Emulation**
-2. Select the desired epoch count, learning rate, model type
-3. Click **Start training**
-
-To ask for API training access on the free plan: contact Eoin Jordan at
-Edge Impulse (eoin@edgeimpulse.com).
-
-The retrain endpoint for future reference (paid plan or after approval):
-
-```bash
-curl -s -X POST \
-    -H "x-api-key: $EI_STUDIO_API_KEY" \
-    -H "Content-Type: application/json" \
-    -d '{}' \
-    https://studio.edgeimpulse.com/v1/api/836188/jobs/retrain
+export EI_DSP_BLOCK_ID=35
+export EI_LEARN_BLOCK_ID=42
 ```
 
 ---
 
-## 5. Monitor and retrieve results
-
-**Job stdout** (replace JOB_ID):
+## Full pipeline (one command)
 
 ```bash
-curl -s \
-    -H "x-api-key: $EI_STUDIO_API_KEY" \
-    "https://studio.edgeimpulse.com/v1/api/836188/jobs/JOB_ID/stdout/download"
+python3 -m ei.cli run \
+    --config configs/ei_test/jvm400h_metal_snapshot.json \
+    --experiment runs/ei_jvm_snapshot
 ```
 
-**Download model.aidax** from Studio → Deployment → Download block output, or
-retrieve directly via the artifacts API once a job ID is known.
+---
+
+## Step by step
+
+```bash
+# 1. Set DSP axes to match config param count
+python3 -m ei.cli configure-dsp --config configs/ei_test/jvm400h_metal_snapshot.json
+
+# 2. Generate EI JSON dataset from recordings
+python3 -m ei.cli prepare \
+    --config     configs/ei_test/jvm400h_metal_snapshot.json \
+    --experiment runs/ei_jvm_snapshot
+
+# 3. Upload JSON files to EI
+python3 -m ei.cli upload --experiment runs/ei_jvm_snapshot
+
+# 4. Trigger DSP feature generation and wait
+python3 -m ei.cli generate-features
+
+# 5. Start training job (all hyperparams from config)
+python3 -m ei.cli train --config configs/ei_test/jvm400h_metal_snapshot.json
+
+# 6. Poll until done
+python3 -m ei.cli status --job-id <id> --poll
+
+# 7. Download model.aidax
+python3 -m ei.cli download --experiment runs/ei_jvm_snapshot
+```
+
+---
+
+## Hyperparameters
+
+All 16 parameters in `parameters.json` are passed via `customParameters` in the
+training API call and read from `sys.argv` by `train.py`.  They are derived
+automatically from the v2 config by `ei/cli.py:_config_to_custom_params`:
+
+| parameter | source in config |
+|---|---|
+| `epochs` | `training.epochs` |
+| `learning-rate` | `training.learning_rate` |
+| `model-type` | `model_config.unit_type` |
+| `hidden-size` | `model_config.hidden_size` |
+| `n-layers` | `model_config.num_layers` |
+| `skip-connection` | `model_config.skip` |
+| `esr-weight` | `model_config.loss_functions.esr` |
+| `dc-weight` | `model_config.loss_functions.dc` |
+| `pre-filt` | `model_config.pre_filt` |
+| `samplerate` | `model_config.samplerate` |
+| `normalization` | `model_config.normalization` |
+| `batch-size` | `training.batch_size` |
+| `segment-length` | `training.segment_length` |
+| `warmup-length` | `training.warmup_length` |
+| `tbptt-interval` | `training.tbptt_interval` |
+| `n-params` | `params.n` |
 
 ---
 
@@ -139,27 +171,13 @@ retrieve directly via the artifacts API once a job ID is known.
 aidadsp/aida-x-train-ei:latest
 ```
 
-Built from `Dockerfile.ei` (repo root). Entrypoint is `ei/train.py`.
+Built from `Dockerfile.ei`. Entrypoint is `ei/train.py`.
 
-EI passes:
-- `--data-directory /home` — flat `.npy` arrays `X_split_{train,test}.npy`
-- `--out-directory /home` — write `model.aidax`, `best.pt`, `model.tflite` here
-- `--epochs`, `--learning-rate`, model hyperparams — from the Studio UI fields
-
-Shape convention: `X_split_train.npy` is `(n_windows, window_samples * n_sensors)`
-flat float32. `ei/train.py` infers `n_sensors = n_features // 24000` (500 ms
-window @ 48 kHz) and splits the last axis into X (all but last sensor) and y
-(last sensor = `target_audio`).
-
----
-
-## EI project reference
+EI passes `--data-directory /home` (flat `.npy` arrays) and
+`--out-directory /home/out` plus all hyperparameters from `parameters.json`.
 
 | item | value |
 |------|-------|
 | Project ID | 836188 |
-| DSP Block ID | 35 (Raw Data) |
-| DSP axes | `input_audio`, `param_vol`, `param_gain`, `target_audio` |
-| Window size | 500 ms @ 48 kHz = 24000 samples |
 | Custom block name | AIDA-X: Real-Time Guitar Effects Emulation |
 | DockerHub image | `aidadsp/aida-x-train-ei:latest` |
