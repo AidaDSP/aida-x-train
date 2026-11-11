@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""AIDA-X Edge Impulse CLI.
+
+Drives a full model-training pipeline against the EI Studio API from a v2
+experiment config, without touching the Studio UI.
+
+Usage:
+    export EI_STUDIO_API_KEY=<project api key>
+    export EI_PROJECT_ID=836188
+
+    # Full pipeline from a config
+    python3 -m ei.cli run --config configs/real/plexi_lstm16.json
+
+    # Or step by step
+    python3 -m ei.cli configure-dsp  --config configs/real/plexi_lstm16.json
+    python3 -m ei.cli prepare        --config configs/real/plexi_lstm16.json --experiment runs/plexi
+    python3 -m ei.cli upload         --experiment runs/plexi
+    python3 -m ei.cli train          --config configs/real/plexi_lstm16.json
+    python3 -m ei.cli status         --job-id <id>
+    python3 -m ei.cli download       --experiment runs/plexi
+
+Environment variables:
+    EI_STUDIO_API_KEY   project-level API key (required)
+    EI_PROJECT_ID       numeric project ID (required)
+    EI_DSP_BLOCK_ID     Raw Data DSP block ID (default: auto-detected)
+    EI_LEARN_BLOCK_ID   custom learn block ID (default: auto-detected)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+import numpy as np
+
+STUDIO_URL = "https://studio.edgeimpulse.com/v1"
+
+
+# ---------------------------------------------------------------------------
+# HTTP helpers
+
+def _api_key() -> str:
+    key = os.environ.get("EI_STUDIO_API_KEY", "")
+    if not key:
+        raise SystemExit("EI_STUDIO_API_KEY not set")
+    return key
+
+
+def _project_id() -> str:
+    pid = os.environ.get("EI_PROJECT_ID", "")
+    if not pid:
+        raise SystemExit("EI_PROJECT_ID not set")
+    return pid
+
+
+def _get(path: str, params: Optional[Dict] = None) -> Any:
+    url = f"{STUDIO_URL}{path}"
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"x-api-key": _api_key()})
+    with urllib.request.urlopen(req) as r:
+        return json.loads(r.read())
+
+
+def _post(path: str, body: Any) -> Any:
+    url = f"{STUDIO_URL}{path}"
+    data = json.dumps(body).encode()
+    req = urllib.request.Request(
+        url, data=data, method="POST",
+        headers={"x-api-key": _api_key(), "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req) as r:
+        return json.loads(r.read())
+
+
+def _patch(path: str, body: Any) -> Any:
+    url = f"{STUDIO_URL}{path}"
+    data = json.dumps(body).encode()
+    req = urllib.request.Request(
+        url, data=data, method="PATCH",
+        headers={"x-api-key": _api_key(), "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req) as r:
+        return json.loads(r.read())
+
+
+def _upload_npy(path: str, category: str, label: str) -> None:
+    """Upload a pre-split .npy array to EI ingestion."""
+    url = f"https://ingestion.edgeimpulse.com/api/{category}/files"
+    with open(path, "rb") as f:
+        data = f.read()
+    req = urllib.request.Request(
+        url, data=data, method="POST",
+        headers={
+            "x-api-key": _api_key(),
+            "x-file-name": Path(path).name,
+            "x-label": label,
+            "Content-Type": "application/octet-stream",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req) as r:
+            print(f"  OK  {Path(path).name}")
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"Upload failed: HTTP {e.code} {e.read().decode()}")
+
+
+# ---------------------------------------------------------------------------
+# Block discovery
+
+def _get_impulse(pid: str) -> Dict:
+    return _get(f"/api/{pid}/impulse")
+
+
+def _find_dsp_block(pid: str) -> int:
+    """Returns the first Raw Data DSP block ID."""
+    override = os.environ.get("EI_DSP_BLOCK_ID")
+    if override:
+        return int(override)
+    impulse = _get_impulse(pid)
+    for block in impulse.get("impulse", {}).get("dspBlocks", []):
+        if "raw" in block.get("type", "").lower() or block.get("type") == "raw-data":
+            return int(block["id"])
+    # Fallback: take the first DSP block
+    blocks = impulse.get("impulse", {}).get("dspBlocks", [])
+    if not blocks:
+        raise SystemExit("No DSP blocks found in impulse. Configure the impulse in Studio first.")
+    return int(blocks[0]["id"])
+
+
+def _find_learn_block(pid: str) -> int:
+    """Returns the custom learn block ID (the AIDA-X block)."""
+    override = os.environ.get("EI_LEARN_BLOCK_ID")
+    if override:
+        return int(override)
+    impulse = _get_impulse(pid)
+    for block in impulse.get("impulse", {}).get("learnBlocks", []):
+        # Custom blocks have a docker image or a custom flag
+        if block.get("type") in ("custom", "keras-custom") or block.get("customBlockId"):
+            return int(block["id"])
+    blocks = impulse.get("impulse", {}).get("learnBlocks", [])
+    if not blocks:
+        raise SystemExit("No learn blocks found in impulse. Configure the impulse in Studio first.")
+    return int(blocks[0]["id"])
+
+
+# ---------------------------------------------------------------------------
+# Config helpers
+
+def _load_config(path: str) -> Dict:
+    with open(path) as f:
+        cfg = json.load(f)
+    if "model_config" not in cfg:
+        raise SystemExit(f"{path} is not a v2 config (missing model_config)")
+    return cfg
+
+
+def _config_to_custom_params(cfg: Dict) -> Dict[str, str]:
+    """Converts a v2 ExperimentConfig to EI customParameters (all strings)."""
+    mc = cfg["model_config"]
+    tr = cfg.get("training", {})
+    pa = cfg.get("params", {})
+    return {
+        "model-type":      str(mc.get("unit_type", "LSTM")),
+        "hidden-size":     str(mc.get("hidden_size", 16)),
+        "n-layers":        str(mc.get("num_layers", 1)),
+        "skip-connection": "1" if mc.get("skip") else "0",
+        "esr-weight":      str(mc.get("loss_functions", {}).get("esr", 0.75)),
+        "dc-weight":       str(mc.get("loss_functions", {}).get("dc", 0.25)),
+        "pre-filt":        str(mc.get("pre_filt", "awlp")),
+        "samplerate":      str(mc.get("samplerate", 48000)),
+        "normalization":   "1" if mc.get("normalization") else "0",
+        "epochs":          str(tr.get("epochs", 100)),
+        "learning-rate":   str(tr.get("learning_rate", 5e-3)),
+        "batch-size":      str(tr.get("batch_size", 16)),
+        "segment-length":  str(tr.get("segment_length", 24000)),
+        "warmup-length":   str(tr.get("warmup_length", 1000)),
+        "tbptt-interval":  str(tr.get("tbptt_interval", 2048)),
+        "n-params":        str(pa.get("n", 0)),
+    }
+
+
+def _axes_from_config(cfg: Dict):
+    n_params = cfg.get("params", {}).get("n", 0)
+    axes = ["input_audio"] + [f"param_{i}" for i in range(n_params)] + ["target_audio"]
+    return axes
+
+
+# ---------------------------------------------------------------------------
+# Commands
+
+def cmd_configure_dsp(args):
+    """Sets DSP block axes to match the config's param count."""
+    cfg = _load_config(args.config)
+    pid = _project_id()
+    dsp_id = _find_dsp_block(pid)
+    axes = _axes_from_config(cfg)
+    print(f"Setting DSP block {dsp_id} axes: {axes}")
+    result = _patch(f"/api/{pid}/dsp/{dsp_id}", {"config": {"axes": json.dumps(axes)}})
+    print("OK" if result.get("success") else f"Warning: {result}")
+
+
+def cmd_prepare(args):
+    """Runs core prepare phase to produce train/val .npy splits."""
+    cfg = _load_config(args.config)
+    exp_dir = Path(args.experiment)
+    exp_dir.mkdir(parents=True, exist_ok=True)
+
+    sys.path.insert(0, str(Path(__file__).parent.parent))
+    import core.cli as cli
+
+    rc = cli.main(["prepare", "--experiment", str(exp_dir), "--config", args.config])
+    if rc != 0:
+        raise SystemExit(f"prepare failed (exit {rc})")
+    print(f"Dataset prepared in {exp_dir}/dataset/")
+
+
+def cmd_upload(args):
+    """Uploads prepared .npy splits to EI."""
+    exp_dir = Path(args.experiment)
+    dataset_dir = exp_dir / "dataset"
+    if not dataset_dir.exists():
+        raise SystemExit(f"No dataset found at {dataset_dir}. Run prepare first.")
+
+    pid = _project_id()
+    print(f"Uploading to project {pid}")
+    for split, category in [("train", "training"), ("val", "testing")]:
+        npy = dataset_dir / f"x_{split}.npy"
+        if npy.exists():
+            _upload_npy(str(npy), category, split)
+    print("Upload complete. Regenerate features in Studio before training.")
+
+
+def cmd_train(args):
+    """Starts a training job via the EI API and prints the job ID."""
+    cfg = _load_config(args.config)
+    pid = _project_id()
+    learn_id = _find_learn_block(pid)
+    custom_params = _config_to_custom_params(cfg)
+
+    print(f"Starting training job on learn block {learn_id}")
+    print(f"Parameters: {json.dumps(custom_params, indent=2)}")
+
+    result = _post(
+        f"/api/{pid}/jobs/train/keras/{learn_id}",
+        {"customParameters": custom_params},
+    )
+    if not result.get("success"):
+        raise SystemExit(f"Failed to start training job: {result}")
+
+    job_id = result.get("id")
+    print(f"Job started: id={job_id}")
+    print(f"Monitor: python3 -m ei.cli status --job-id {job_id}")
+    return job_id
+
+
+def cmd_status(args):
+    """Polls a job until it finishes and prints its status."""
+    pid = _project_id()
+    job_id = args.job_id
+    poll = getattr(args, "poll", False)
+
+    while True:
+        result = _get(f"/api/{pid}/jobs/{job_id}")
+        job = result.get("job", {})
+        state   = job.get("finishedAt") and "finished" or job.get("startedAt") and "running" or "queued"
+        success = job.get("success")
+        print(f"Job {job_id}: {state}"
+              + (f" success={success}" if state == "finished" else ""))
+        if state == "finished" or not poll:
+            break
+        time.sleep(10)
+
+    return 0 if success else 1
+
+
+def cmd_download(args):
+    """Downloads model.aidax from the last finished training job."""
+    pid = _project_id()
+    learn_id = _find_learn_block(pid)
+    exp_dir = Path(args.experiment)
+    out_dir = exp_dir / "artifacts"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # List available model downloads for this learn block
+    result = _get(f"/api/{pid}/learn-data/{learn_id}/model/download")
+    models = result.get("modelFiles", [])
+    if not models:
+        raise SystemExit("No model files available. Has training finished?")
+
+    for m in models:
+        name = m.get("name", "")
+        url  = m.get("url", "")
+        if not url:
+            continue
+        dest = out_dir / name
+        print(f"Downloading {name} -> {dest}")
+        req = urllib.request.Request(url, headers={"x-api-key": _api_key()})
+        with urllib.request.urlopen(req) as r, open(dest, "wb") as f:
+            f.write(r.read())
+        print(f"  saved {dest.stat().st_size} bytes")
+
+
+def cmd_run(args):
+    """Full pipeline: configure-dsp -> prepare -> upload -> train -> poll -> download."""
+    print("=== configure-dsp ===")
+    cmd_configure_dsp(args)
+
+    print("\n=== prepare ===")
+    cmd_prepare(args)
+
+    print("\n=== upload ===")
+    cmd_upload(args)
+
+    print("\n=== train ===")
+    job_id = cmd_train(args)
+
+    print("\n=== poll ===")
+    poll_args = argparse.Namespace(job_id=job_id, poll=True)
+    rc = cmd_status(poll_args)
+    if rc != 0:
+        raise SystemExit("Training job failed.")
+
+    print("\n=== download ===")
+    cmd_download(args)
+
+    print("\nDone. Model saved to", Path(args.experiment) / "artifacts")
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog="python3 -m ei.cli",
+        description="AIDA-X Edge Impulse pipeline CLI",
+    )
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def with_config(sp):
+        sp.add_argument("--config", required=True, help="v2 experiment config JSON")
+        return sp
+
+    def with_experiment(sp):
+        sp.add_argument("--experiment", required=True, help="local experiment directory")
+        return sp
+
+    with_config(with_experiment(sub.add_parser("run",           help="full pipeline")))
+    with_config(sub.add_parser("configure-dsp", help="set DSP axes from config"))
+    with_config(with_experiment(sub.add_parser("prepare",       help="run core prepare phase")))
+    with_experiment(sub.add_parser("upload",    help="upload prepared splits to EI"))
+    with_config(sub.add_parser("train",         help="start EI training job"))
+
+    st = sub.add_parser("status", help="poll job status")
+    st.add_argument("--job-id", required=True)
+    st.add_argument("--poll", action="store_true", help="keep polling until done")
+
+    with_experiment(sub.add_parser("download",  help="download model.aidax from EI"))
+
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
+    dispatch = {
+        "run":           cmd_run,
+        "configure-dsp": cmd_configure_dsp,
+        "prepare":       cmd_prepare,
+        "upload":        cmd_upload,
+        "train":         cmd_train,
+        "status":        cmd_status,
+        "download":      cmd_download,
+    }
+    dispatch[args.command](args)
+
+
+if __name__ == "__main__":
+    main()
