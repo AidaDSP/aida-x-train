@@ -157,8 +157,8 @@ def generate_ei_dataset(
         )
 
         for category, duration in (
-            ("train", train_duration_sec),
-            ("test", test_duration_sec),
+            ("training", train_duration_sec),
+            ("testing", test_duration_sec),
         ):
             payload = _build_payload(list(combo), param_names, duration, sr)
             fname = f"synth_{name_parts}_{category}.json"

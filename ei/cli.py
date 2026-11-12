@@ -111,6 +111,27 @@ def _api_key() -> str:
     return key
 
 
+def _hmac_key() -> Optional[str]:
+    """Returns the HMAC key for signing ingestion payloads, or None if not set.
+    Set EI_HMAC_KEY to the value created via POST /api/{pid}/hmackeys.
+    Without it uploads will be rejected by the ingestion API.
+    """
+    return os.environ.get("EI_HMAC_KEY") or None
+
+
+def _sign_payload(payload: Dict, hmac_key: str) -> Dict:
+    """Signs an EI Data Acquisition JSON payload with HMAC-SHA256."""
+    import hmac as _hmac
+    import hashlib
+    import time
+    payload["protected"]["iat"] = int(time.time())
+    payload["signature"] = "0" * 64
+    sig = _hmac.new(hmac_key.encode(), json.dumps(payload).encode(),
+                    hashlib.sha256).hexdigest()
+    payload["signature"] = sig
+    return payload
+
+
 def _project_id() -> str:
     pid = os.environ.get("EI_PROJECT_ID", "")
     if not pid:
@@ -271,13 +292,18 @@ def cmd_prepare(args):
 
 
 def cmd_upload(args):
-    """Uploads EI JSON files to EI ingestion API."""
+    """Uploads EI JSON files to EI ingestion API with HMAC signing."""
     exp_dir  = Path(args.experiment)
     ei_dir   = exp_dir / "ei_dataset"
     if not ei_dir.exists():
         raise SystemExit(f"No EI dataset at {ei_dir}. Run prepare first.")
 
-    pid = _project_id()
+    pid      = _project_id()
+    hmac_key = _hmac_key()
+    if not hmac_key:
+        raise SystemExit("EI_HMAC_KEY not set. "
+                         "Create one with: POST /api/{pid}/hmackeys (6-32 chars) "
+                         "then export EI_HMAC_KEY=<key>")
     print(f"Uploading to project {pid}")
 
     ok = err = 0
@@ -285,8 +311,10 @@ def cmd_upload(args):
     for category, subdir in [("training", "training"), ("testing", "testing")]:
         for json_file in sorted((ei_dir / subdir).glob("*.json")):
             url = f"https://ingestion.edgeimpulse.com/api/{category}/data"
-            with open(json_file, "rb") as f:
-                data = f.read()
+            with open(json_file) as f:
+                payload = json.load(f)
+            payload = _sign_payload(payload, hmac_key)
+            data = json.dumps(payload).encode()
             req = urllib.request.Request(
                 url, data=data, method="POST",
                 headers={
