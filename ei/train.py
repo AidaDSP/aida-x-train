@@ -50,6 +50,12 @@ _DUMMY_TFLITE_B64 = (
     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
 )
 
+# Fixed sensor layout shared with utils/dataset.py and ei/cli.py.
+# All EI projects use this fixed axis list; unused param channels are zero-filled.
+# n_params (from --n-params) tells train.py how many leading param columns are real.
+MAX_PARAMS  = 2
+N_SENSORS   = 1 + MAX_PARAMS + 1   # input_audio, param0, param1, target_audio
+
 EXP_DIR = "/tmp/ei_experiment"
 
 
@@ -78,22 +84,23 @@ def parse_args():
     return p.parse_known_args()[0]
 
 
-def load_ei_features(data_dir: str, window_samples: int, n_sensors: int):
+def load_ei_features(data_dir: str, window_samples: int):
+    """Loads EI pre-split .npy arrays. Always expects N_SENSORS columns."""
     X_train_flat = np.load(os.path.join(data_dir, "X_split_train.npy"), mmap_mode="r")
     X_test_flat  = np.load(os.path.join(data_dir, "X_split_test.npy"),  mmap_mode="r")
     print(f"Raw train: {X_train_flat.shape}  test: {X_test_flat.shape}")
 
     n_features = X_train_flat.shape[1]
-    expected = window_samples * n_sensors
+    expected   = window_samples * N_SENSORS
     if n_features != expected:
         raise ValueError(
             f"Feature vector size {n_features} != {window_samples} samples "
-            f"x {n_sensors} sensors = {expected}. "
-            f"Check samplerate, segment-length, and n-params match the dataset."
+            f"x {N_SENSORS} sensors = {expected}. "
+            f"EI project must use fixed axes: input_audio, param0, param1, target_audio."
         )
 
-    X_train = X_train_flat.reshape(-1, window_samples, n_sensors).astype(np.float32)
-    X_test  = X_test_flat.reshape( -1, window_samples, n_sensors).astype(np.float32)
+    X_train = X_train_flat.reshape(-1, window_samples, N_SENSORS).astype(np.float32)
+    X_test  = X_test_flat.reshape( -1, window_samples, N_SENSORS).astype(np.float32)
     return X_train, X_test
 
 
@@ -101,12 +108,15 @@ def write_dataset(X_train, X_test, n_params: int, exp_dir: str):
     dataset_dir = Path(exp_dir) / "dataset"
     dataset_dir.mkdir(parents=True, exist_ok=True)
 
-    # Axes layout: [input_audio, param_0 ... param_n, target_audio]
-    n_in = 1 + n_params
+    # Layout: [input_audio, param0, param1, target_audio] (N_SENSORS=4, fixed).
+    # n_params tells us how many leading param columns carry real data;
+    # trailing param columns are zeros and are dropped before training.
+    # target_audio is always the last column.
+    n_in = 1 + n_params          # input_audio + real param columns
     X_tr = X_train[:, :, :n_in].reshape(-1, n_in)
-    y_tr = X_train[:, :, n_in:].reshape(-1, 1)
+    y_tr = X_train[:, :, -1:].reshape(-1, 1)    # last column = target_audio
     X_te = X_test[:, :, :n_in].reshape(-1, n_in)
-    y_te = X_test[:, :, n_in:].reshape(-1, 1)
+    y_te = X_test[:, :, -1:].reshape(-1, 1)
 
     np.save(dataset_dir / "x_train.npy", X_tr)
     np.save(dataset_dir / "y_train.npy", y_tr)
@@ -161,14 +171,13 @@ def build_config(args, n_params: int, exp_dir: str) -> str:
 
 def main():
     args = parse_args()
-    n_params  = args.n_params
-    n_sensors = 1 + n_params + 1  # input + params + target
+    n_params = args.n_params
 
     print(f"AIDA-X EI block: model={args.model_type}-{args.hidden_size}-{args.n_layers} "
           f"epochs={args.epochs} lr={args.learning_rate} sr={args.samplerate} "
-          f"seg={args.segment_length} n_params={n_params}")
+          f"seg={args.segment_length} n_params={n_params}/{MAX_PARAMS}")
 
-    X_train, X_test = load_ei_features(args.data_directory, args.segment_length, n_sensors)
+    X_train, X_test = load_ei_features(args.data_directory, args.segment_length)
 
     for subdir in ("dataset", "checkpoints", "logs", "artifacts"):
         os.makedirs(os.path.join(EXP_DIR, subdir), exist_ok=True)

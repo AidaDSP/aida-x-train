@@ -385,6 +385,9 @@ def generate_config_file(num_params, num_samples, experiment_name, input_path, p
 
     return json_str
 
+# Fixed EI sensor layout. Must match ei/train.py and ei/cli.py.
+MAX_EI_PARAMS = 2   # always upload this many param channels; unused ones are zero-filled
+
 def generate_edge_impulse_dataset(config_path, out_dir=None):
     """Generate an Edge Impulse Data Acquisition JSON dataset from real recordings.
 
@@ -426,8 +429,11 @@ def generate_edge_impulse_dataset(config_path, out_dir=None):
 
     param_names = sorted(datasets[0]["params"].keys()) if datasets and datasets[0].get("params") else []
 
+    # Always write MAX_EI_PARAMS param channels so the EI project axes are fixed.
+    # Unused channels are zero-filled; ei/train.py slices them away using n_params.
+    padded_param_names = (list(param_names) + [f"param{i}" for i in range(MAX_EI_PARAMS)])[:MAX_EI_PARAMS]
     sensors = [{"name": "input_audio", "units": "wav"}]
-    for name in param_names:
+    for name in padded_param_names:
         sensors.append({"name": name, "units": "scalar"})
     sensors.append({"name": "target_audio", "units": "wav"})
 
@@ -507,7 +513,7 @@ def generate_edge_impulse_dataset(config_path, out_dir=None):
 
             # EI ingestion limit is 128 MB per file. At ~22 bytes per float
             # in JSON, chunk into segments that stay well under that.
-            n_sensors_local = 1 + len(param_names) + 1
+            n_sensors_local = 1 + MAX_EI_PARAMS + 1   # fixed: input + MAX_EI_PARAMS + target
             max_samples_per_file = (90 * 1024 * 1024) // (22 * n_sensors_local)
             chunk_idx = 0
             for chunk_start in range(0, m, max_samples_per_file):
@@ -517,7 +523,7 @@ def generate_edge_impulse_dataset(config_path, out_dir=None):
                 cm = len(cx)
 
                 cols = [cx.tolist()]
-                for pname in param_names:
+                for pname in padded_param_names:
                     cols.append([float(param_vals.get(pname, 0.0))] * cm)
                 cols.append(cy.tolist())
                 values = list(zip(*cols))

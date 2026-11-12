@@ -49,6 +49,11 @@ import numpy as np
 # build a fully-expanded URL without hard-coding path strings in the rest of
 # the code. If the schema is updated the paths automatically follow.
 
+# Fixed EI sensor layout. Must match ei/train.py and utils/dataset.py.
+# All EI projects use these four axes; unused param channels are zero-filled.
+MAX_EI_PARAMS = 2
+EI_AXES = ["input_audio"] + [f"param{i}" for i in range(MAX_EI_PARAMS)] + ["target_audio"]
+
 _SCHEMA_PATH = Path(__file__).parent / "openapi" / "studio.json"
 
 
@@ -222,9 +227,10 @@ def _config_to_custom_params(cfg: Dict) -> Dict[str, str]:
 
 
 def _axes_from_config(cfg: Dict):
-    n_params = cfg.get("params", {}).get("n", 0)
-    axes = ["input_audio"] + [f"param_{i}" for i in range(n_params)] + ["target_audio"]
-    return axes
+    """Always returns the fixed EI axis list regardless of n_params.
+    Unused param channels are zero-filled at upload time.
+    """
+    return EI_AXES
 
 
 # ---------------------------------------------------------------------------
