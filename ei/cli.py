@@ -473,7 +473,8 @@ def cmd_configure_impulse(args):
     _configure_impulse(pid, cfg)
 
 
-
+def cmd_run(args):
+    """Full pipeline: configure-impulse -> prepare -> upload -> generate-features -> train -> poll -> download."""
     print("=== configure-impulse ===")
     cmd_configure_impulse(args)
 
