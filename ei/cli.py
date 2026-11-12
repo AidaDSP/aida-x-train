@@ -394,10 +394,88 @@ def cmd_download(args):
         print(f"  saved {dest.stat().st_size} bytes")
 
 
-def cmd_run(args):
-    """Full pipeline: configure-dsp -> prepare -> upload -> generate-features -> train -> poll -> download."""
-    print("=== configure-dsp ===")
-    cmd_configure_dsp(args)
+def cmd_create_project(args):
+    """Creates a new EI project and configures its impulse for this config.
+
+    Prints the new project ID. Set EI_PROJECT_ID to that value before running
+    the rest of the pipeline.
+    """
+    cfg  = _load_config(args.config)
+    name = args.name or cfg.get("metadata", {}).get("name", "aida-x-model")
+    result = _post("/api/projects/create",
+                   {"projectName": name, "createApiKey": True})
+    if not result.get("success"):
+        raise SystemExit(f"Failed to create project: {result}")
+    pid  = str(result["id"])
+    key  = result.get("apiKey", {}).get("key", "")
+    print(f"Project created: id={pid}  name={name}")
+    if key:
+        print(f"API key: {key}")
+    print(f"  export EI_PROJECT_ID={pid}")
+    if key:
+        print(f"  export EI_STUDIO_API_KEY={key}")
+    # configure impulse immediately
+    _configure_impulse(pid, cfg)
+    return pid
+
+
+def _configure_impulse(pid: str, cfg: Dict) -> None:
+    """Creates/updates the EI project impulse with axes and window from config.
+
+    This must be called before uploading data so EI knows the sensor axis names
+    and window parameters. The axes are derived from the config's param names.
+    """
+    axes = _axes_from_config(cfg)
+    sr   = cfg.get("model_config", {}).get("samplerate", 48000)
+    win  = cfg.get("training", {}).get("segment_length", 24000)
+    win_ms = round(1000.0 * win / sr)
+
+    # Get existing impulse to preserve dsp/learn block IDs
+    existing = _get(_url("getImpulse", project_id=pid)).get("impulse", {})
+    dsp_blocks  = existing.get("dspBlocks", [])
+    learn_blocks = existing.get("learnBlocks", [])
+    pp_blocks   = existing.get("postProcessingBlocks", [])
+
+    input_block = {
+        "type":              "time-series",
+        "name":              "Time series",
+        "axes":              axes,
+        "windowSizeMs":      win_ms,
+        "windowIncreaseMs":  win_ms,
+        "frequencyHz":       sr,
+        "padZeros":          False,
+    }
+    # Preserve existing block id if present
+    if existing.get("inputBlocks"):
+        input_block["id"] = existing["inputBlocks"][0]["id"]
+
+    body = {
+        "inputBlocks":          [input_block],
+        "dspBlocks":            dsp_blocks,
+        "learnBlocks":          learn_blocks,
+        "postProcessingBlocks": pp_blocks,
+    }
+    result = _post(_url("createImpulse", project_id=pid), body)
+    if result.get("success"):
+        print(f"Impulse configured: axes={axes} window={win_ms} ms @ {sr} Hz")
+    else:
+        print(f"Warning: impulse config returned: {result.get('error', result)}")
+
+
+def cmd_configure_impulse(args):
+    """Configures the EI project impulse axes and window to match this config.
+
+    Run this once per project when switching to a config with different param
+    names or a different window size. Clears any generated features.
+    """
+    cfg = _load_config(args.config)
+    pid = _project_id()
+    _configure_impulse(pid, cfg)
+
+
+
+    print("=== configure-impulse ===")
+    cmd_configure_impulse(args)
 
     print("\n=== prepare ===")
     cmd_prepare(args)
@@ -441,12 +519,16 @@ def build_parser():
         sp.add_argument("--experiment", required=True, help="local experiment directory")
         return sp
 
-    with_config(with_experiment(sub.add_parser("run",           help="full pipeline")))
-    with_config(sub.add_parser("configure-dsp", help="set DSP axes from config"))
-    with_config(with_experiment(sub.add_parser("prepare",       help="generate EI JSON dataset from recordings")))
-    with_experiment(sub.add_parser("upload",    help="upload EI JSON files to EI ingestion"))
-    sub.add_parser("generate-features",         help="trigger DSP feature generation job")
-    with_config(sub.add_parser("train",         help="start EI training job"))
+    cp = sub.add_parser("create-project", help="create a new EI project and configure its impulse")
+    with_config(cp)
+    cp.add_argument("--name", default=None, help="project name (default: config metadata.name)")
+    with_config(with_experiment(sub.add_parser("run",                 help="full pipeline")))
+    with_config(sub.add_parser("configure-dsp",     help="report current DSP block axes"))
+    with_config(sub.add_parser("configure-impulse", help="update EI impulse axes and window from config"))
+    with_config(with_experiment(sub.add_parser("prepare",             help="generate EI JSON dataset from recordings")))
+    with_experiment(sub.add_parser("upload",         help="upload EI JSON files to EI ingestion"))
+    sub.add_parser("generate-features",              help="trigger DSP feature generation job")
+    with_config(sub.add_parser("train",              help="start EI training job"))
 
     st = sub.add_parser("status", help="poll job status")
     st.add_argument("--job-id", required=True)
@@ -460,8 +542,10 @@ def build_parser():
 def main():
     args = build_parser().parse_args()
     dispatch = {
+        "create-project":    cmd_create_project,
         "run":               cmd_run,
         "configure-dsp":     cmd_configure_dsp,
+        "configure-impulse": cmd_configure_impulse,
         "prepare":           cmd_prepare,
         "upload":            cmd_upload,
         "generate-features": cmd_generate_features,
