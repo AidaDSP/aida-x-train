@@ -455,13 +455,17 @@ def generate_edge_impulse_dataset(config_path, out_dir=None):
         if inp_data.ndim > 1: inp_data = inp_data[:, 0]
         if tgt_data.ndim > 1: tgt_data = tgt_data[:, 0]
 
-        # Resample to config samplerate if needed
+        # Resample to config samplerate if needed using scipy (no numba dependency)
         if inp_sr != samplerate:
-            import librosa as _lr
-            inp_data = _lr.resample(inp_data, orig_sr=inp_sr, target_sr=samplerate)
+            from math import gcd as _gcd
+            from scipy.signal import resample_poly as _rp
+            g = _gcd(inp_sr, samplerate)
+            inp_data = _rp(inp_data, samplerate // g, inp_sr // g).astype(np.float32)
         if tgt_sr != samplerate:
-            import librosa as _lr
-            tgt_data = _lr.resample(tgt_data, orig_sr=tgt_sr, target_sr=samplerate)
+            from math import gcd as _gcd
+            from scipy.signal import resample_poly as _rp
+            g = _gcd(tgt_sr, samplerate)
+            tgt_data = _rp(tgt_data, samplerate // g, tgt_sr // g).astype(np.float32)
 
         n = min(len(inp_data), len(tgt_data))
         inp_data = inp_data[:n]
