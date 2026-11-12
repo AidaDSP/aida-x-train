@@ -287,7 +287,8 @@ def cmd_prepare(args):
     sys.path.insert(0, str(Path(__file__).parent.parent))
     from utils.dataset import generate_edge_impulse_dataset
 
-    out = generate_edge_impulse_dataset(args.config, out_dir=str(ei_dir))
+    max_dur = getattr(args, "max_duration", None)
+    out = generate_edge_impulse_dataset(args.config, out_dir=str(ei_dir), max_duration_sec=max_dur)
     print(f"EI dataset written to {out}")
 
 
@@ -558,10 +559,10 @@ def build_parser():
     cp = sub.add_parser("create-project", help="create a new EI project and configure its impulse")
     with_config(cp)
     cp.add_argument("--name", default=None, help="project name (default: config metadata.name)")
-    with_config(with_experiment(sub.add_parser("run",                 help="full pipeline")))
-    with_config(sub.add_parser("configure-dsp",     help="report current DSP block axes"))
-    with_config(sub.add_parser("configure-impulse", help="update EI impulse axes and window from config"))
-    with_config(with_experiment(sub.add_parser("prepare",             help="generate EI JSON dataset from recordings")))
+    prep = with_config(with_experiment(sub.add_parser("prepare",       help="generate EI JSON dataset from recordings")))
+    prep.add_argument("--max-duration", type=float, default=None, help="cap sample duration in seconds per split (e.g. 30.0)")
+    run_sp = with_config(with_experiment(sub.add_parser("run",             help="full pipeline")))
+    run_sp.add_argument("--max-duration", type=float, default=None, help="cap sample duration in seconds per split (e.g. 30.0)")
     with_experiment(sub.add_parser("upload",         help="upload EI JSON files to EI ingestion"))
     sub.add_parser("generate-features",              help="trigger DSP feature generation job")
     with_config(sub.add_parser("train",              help="start EI training job"))

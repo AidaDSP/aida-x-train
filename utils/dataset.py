@@ -388,26 +388,17 @@ def generate_config_file(num_params, num_samples, experiment_name, input_path, p
 # Fixed EI sensor layout. Must match ei/train.py and ei/cli.py.
 MAX_EI_PARAMS = 2   # always upload this many param channels; unused ones are zero-filled
 
-def generate_edge_impulse_dataset(config_path, out_dir=None):
+def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=None):
     """Generate an Edge Impulse Data Acquisition JSON dataset from real recordings.
 
     Reads a v2 experiment config, loads each (input, target) recording pair,
-    applies the CSV region split, and writes one EI JSON file per segment per
-    dataset entry.  The JSON format matches the EI Data Acquisition spec:
+    applies the CSV region split, and writes EI JSON files.
 
-        {
-            "protected": {"ver": "v1", "alg": "HS256", "iat": <unix>},
-            "signature": "0000...0000",
-            "payload": {
-                "device_name": ..., "device_type": ...,
-                "interval_ms": <1000/sr>,
-                "sensors": [{"name": "input_audio", "units": "wav"}, ...],
-                "values": [[x0, p0, ..., y0], ...]
-            }
-        }
+    If max_duration_sec is set (e.g. 30.0), each split (train/test) is capped to
+    that duration in seconds to keep EI ingestion and feature generation fast.
 
-    Files are named  <entry_idx>_<param_label>_{train,test}.json  and placed
-    under  <out_dir>/training/  and  <out_dir>/testing/.
+    Files are named <entry_idx>_<param_label>_<category>_<chunk>.json and placed
+    under <out_dir>/training/ and <out_dir>/testing/.
 
     Returns the output directory path.
     """
@@ -510,6 +501,12 @@ def generate_edge_impulse_dataset(config_path, out_dir=None):
             x = np.concatenate(segs_in).astype(np.float32)
             y = np.concatenate(segs_tgt).astype(np.float32)
             m = min(len(x), len(y))
+
+            if max_duration_sec is not None and max_duration_sec > 0:
+                max_samples = int(max_duration_sec * samplerate)
+                m = min(m, max_samples)
+                x = x[:m]
+                y = y[:m]
 
             # EI ingestion limit is 128 MB per file. At ~22 bytes per float
             # in JSON, chunk into segments that stay well under that.
