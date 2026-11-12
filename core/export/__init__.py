@@ -172,7 +172,8 @@ def _export_simple_rnn(
                 c = settled[1][i].cpu().numpy().flatten()
                 layer["weights"].append(c)
         LOGGER.info(
-            "Settled state computed over %d samples of silence", settle_samples
+            "Settled state computed over %d samples of silence (%.1f s @ %d Hz)",
+            settle_samples, settle_samples / config.samplerate, config.samplerate
         )
 
     return model_dict
@@ -242,10 +243,14 @@ def _export_wavenet(
 def run(
     experiment: Experiment,
     allow_undeployable: bool = False,
-    settle_samples: int = 48000,
+    settle_samples: int = -1,
 ) -> Dict[str, Any]:
     config = experiment.config
-    mc = config.model  # plain dict from config.json model_config block
+    mc = config.model
+
+    # Default: 1 second of silence at the model's own samplerate
+    if settle_samples < 0:
+        settle_samples = config.samplerate
 
     # Build model to run deployability check and to call describe() for WaveNet
     model = build_model(mc, input_size=int(mc.get("input_size", 1)))

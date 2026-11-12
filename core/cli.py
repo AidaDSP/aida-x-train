@@ -142,10 +142,14 @@ def phase_export(args: argparse.Namespace) -> int:
     experiment.require("train")
     from .export import run
 
+    settle = args.settle_samples
+    if settle < 0:
+        settle = experiment.config.samplerate  # 1 second at the model rate
+
     summary = run(
         experiment,
         allow_undeployable=args.allow_undeployable,
-        settle_samples=args.settle_samples,
+        settle_samples=settle,
     )
     experiment.mark_complete("export", **summary)
     return 0
@@ -261,9 +265,9 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument(
         "--settle-samples",
         type=int,
-        default=48000,
-        help="samples of silence used to settle the recurrent state stored with "
-        "the model (default: %(default)s)",
+        default=-1,
+        help="samples of silence used to settle the recurrent state "
+             "(default: 1 second at the model samplerate)",
     )
     export.set_defaults(func=phase_export)
 
