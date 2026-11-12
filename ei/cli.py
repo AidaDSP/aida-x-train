@@ -439,6 +439,7 @@ def _configure_impulse(pid: str, cfg: Dict) -> None:
     input_block = {
         "type":              "time-series",
         "name":              "Time series",
+        "title":             "Time series data",
         "axes":              axes,
         "windowSizeMs":      win_ms,
         "windowIncreaseMs":  win_ms,
