@@ -47,12 +47,19 @@ def _load_audio(path: Path, samplerate: int) -> Tuple[np.ndarray, int]:
     The native rate is needed to interpret region bounds, which are sample
     indices measured before any resampling.
     """
-    import librosa
+    import soundfile as sf
 
-    data, rate = librosa.load(str(path), sr=None, mono=True)
+    data, rate = sf.read(str(path), dtype="float32", always_2d=False)
+    if data.ndim > 1:
+        data = data[:, 0]
+
     if rate != samplerate:
+        from math import gcd
+        from scipy.signal import resample_poly
         LOGGER.info("  resampling %s from %d to %d Hz", path.name, rate, samplerate)
-        data = librosa.resample(data, orig_sr=rate, target_sr=samplerate)
+        g = gcd(rate, samplerate)
+        data = resample_poly(data, samplerate // g, rate // g).astype(np.float32)
+
     return data.astype(np.float32), int(rate)
 
 
