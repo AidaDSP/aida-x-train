@@ -505,32 +505,44 @@ def generate_edge_impulse_dataset(config_path, out_dir=None):
             y = np.concatenate(segs_tgt).astype(np.float32)
             m = min(len(x), len(y))
 
-            cols = [x[:m].tolist()]
-            for pname in param_names:
-                cols.append([float(param_vals.get(pname, 0.0))] * m)
-            cols.append(y[:m].tolist())
-            values = list(zip(*cols))  # (m, n_sensors)
+            # EI ingestion limit is 128 MB per file. At ~22 bytes per float
+            # in JSON, chunk into segments that stay well under that.
+            n_sensors_local = 1 + len(param_names) + 1
+            max_samples_per_file = (90 * 1024 * 1024) // (22 * n_sensors_local)
+            chunk_idx = 0
+            for chunk_start in range(0, m, max_samples_per_file):
+                chunk_end = min(chunk_start + max_samples_per_file, m)
+                cx = x[chunk_start:chunk_end]
+                cy = y[chunk_start:chunk_end]
+                cm = len(cx)
 
-            payload = {
-                "protected": {"ver": "v1", "alg": "HS256", "iat": int(_time.time())},
-                "signature": "0" * 64,
-                "payload": {
-                    "device_name":  "AIDA-X_CAPTURE",
-                    "device_type":  "AIDA-X_TRAINER",
-                    "interval_ms":  1000.0 / samplerate,
-                    "sensors":      sensors,
-                    "values":       [list(row) for row in values],
-                },
-            }
-            fname = f"{idx_label}_{param_label}_{category}.json"
-            fpath = os.path.join(dir_path, fname)
-            with open(fpath, "w") as f:
-                _json.dump(payload, f)
-            if category == "train":
-                total_train += 1
-            else:
-                total_test += 1
-            print(f"  {fname}  ({m} samples)")
+                cols = [cx.tolist()]
+                for pname in param_names:
+                    cols.append([float(param_vals.get(pname, 0.0))] * cm)
+                cols.append(cy.tolist())
+                values = list(zip(*cols))
+
+                payload = {
+                    "protected": {"ver": "v1", "alg": "HS256", "iat": int(_time.time())},
+                    "signature": "0" * 64,
+                    "payload": {
+                        "device_name":  "AIDA-X_CAPTURE",
+                        "device_type":  "AIDA-X_TRAINER",
+                        "interval_ms":  1000.0 / samplerate,
+                        "sensors":      sensors,
+                        "values":       [list(row) for row in values],
+                    },
+                }
+                fname = f"{idx_label}_{param_label}_{category}_{chunk_idx}.json"
+                fpath = os.path.join(dir_path, fname)
+                with open(fpath, "w") as f:
+                    _json.dump(payload, f)
+                if category == "train":
+                    total_train += 1
+                else:
+                    total_test += 1
+                print(f"  {fname}  ({cm} samples)")
+                chunk_idx += 1
 
         _write_segment(train_bounds, "train", train_dir, entry_idx)
         _write_segment(test_bounds,  "test",  test_dir,  entry_idx)
