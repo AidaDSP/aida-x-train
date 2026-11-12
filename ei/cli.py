@@ -417,32 +417,21 @@ def cmd_status(args):
 
 
 def cmd_download(args):
-    """Downloads model.aidax from the last finished training job."""
+    """Downloads model.aidax from the last finished EI training job."""
     pid = _project_id()
     learn_id = _find_learn_block(pid)
     exp_dir = Path(args.experiment)
     out_dir = exp_dir / "artifacts"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # getKeras returns the block state including modelFiles with download IDs
-    result = _get(_url("getKeras", project_id=pid, learn_id=learn_id))
-    models = result.get("modelFiles", [])
-    if not models:
-        raise SystemExit("No model files available. Has training finished?")
-
-    for m in models:
-        name          = m.get("name", "")
-        download_id   = m.get("modelDownloadId") or m.get("id")
-        if not download_id:
-            continue
-        dest = out_dir / name
-        print(f"Downloading {name} -> {dest}")
-        url = _url("downloadLearnModel", project_id=pid,
-                   learn_id=learn_id, model_download_id=download_id)
-        req = urllib.request.Request(url, headers={"x-api-key": _api_key()})
-        with urllib.request.urlopen(req) as r, open(dest, "wb") as f:
-            f.write(r.read())
-        print(f"  saved {dest.stat().st_size} bytes")
+    dest = out_dir / "model.aidax"
+    print(f"Downloading trained model -> {dest}")
+    url = f"{_BASE_URL}/api/{pid}/learn-data/{learn_id}/model/tflite-float"
+    req = urllib.request.Request(url, headers={"x-api-key": _api_key()})
+    with urllib.request.urlopen(req) as r, open(dest, "wb") as f:
+        data = r.read()
+        f.write(data)
+    print(f"Saved {dest} ({len(data)} bytes)")
 
 
 def cmd_create_project(args):

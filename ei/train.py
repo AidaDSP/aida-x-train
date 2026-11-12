@@ -211,18 +211,12 @@ def main():
     if os.path.exists(best):
         shutil.copy(best, args.out_directory)
 
-    tflite_path = os.path.join(args.out_directory, "model.tflite")
-    try:
-        b64_str = _DUMMY_TFLITE_B64.strip()
-        pad = len(b64_str) % 4
-        if pad:
-            b64_str += "=" * (4 - pad)
-        tflite_bytes = base64.b64decode(b64_str)
-    except Exception as e:
-        print(f"Warning writing dummy tflite: {e}")
-        tflite_bytes = b"FLT3" + b"\x00" * 830
-    with open(tflite_path, "wb") as f:
-        f.write(tflite_bytes)
+    # Copy model.aidax as model.tflite so EI's download endpoint serves model.aidax
+    aidax_src = os.path.join(EXP_DIR, "artifacts", "model.aidax")
+    if os.path.exists(aidax_src):
+        tflite_path = os.path.join(args.out_directory, "model.tflite")
+        shutil.copy(aidax_src, tflite_path)
+        print(f"  model.aidax copied -> {tflite_path}")
 
     return 0
 
