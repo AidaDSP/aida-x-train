@@ -275,6 +275,7 @@ def cmd_upload(args):
     print(f"Uploading to project {pid}")
 
     ok = err = 0
+    label_counter = 0
     for category, subdir in [("training", "training"), ("testing", "testing")]:
         for json_file in sorted((ei_dir / subdir).glob("*.json")):
             url = f"https://ingestion.edgeimpulse.com/api/{category}/data"
@@ -285,7 +286,7 @@ def cmd_upload(args):
                 headers={
                     "x-api-key": _api_key(),
                     "x-file-name": json_file.name,
-                    "x-label": json_file.stem,
+                    "x-label": str(label_counter),
                     "Content-Type": "application/json",
                 },
             )
@@ -293,6 +294,7 @@ def cmd_upload(args):
                 with urllib.request.urlopen(req) as r:
                     print(f"  OK  {json_file.name}")
                     ok += 1
+                    label_counter += 1
             except urllib.error.HTTPError as e:
                 print(f"  ERR {json_file.name}: HTTP {e.code} {e.read().decode()}")
                 err += 1
