@@ -52,7 +52,7 @@ import numpy as np
 # Fixed EI sensor layout. Must match ei/train.py and utils/dataset.py.
 # All EI projects use these four axes; unused param channels are zero-filled.
 MAX_EI_PARAMS = 2
-EI_AXES = ["input_audio"] + [f"param{i}" for i in range(MAX_EI_PARAMS)] + ["target_audio"]
+EI_AXES = ["input_audio"] + [f"param_{i}" for i in range(MAX_EI_PARAMS)] + ["target_audio"]
 
 _SCHEMA_PATH = Path(__file__).parent / "openapi" / "studio.json"
 

@@ -12,7 +12,7 @@ without transcribing it by hand.
 
 The positional ``params`` lists of the registry become named parameters here.
 Names come from ``param_names`` in the entry's metadata when present, otherwise
-they are generated as ``param0``, ``param1``, ... .
+they are generated as ``param_0``, ``param_1``, ... .
 
 Note that the registry is a Python module and is *executed* in order to be
 read. Only import registries you trust.
@@ -128,7 +128,7 @@ def entry_to_config(
     raw_params = entry["params"]
     count = int(raw_params.get("n", 0))
     names = entry.get("metadata", {}).get("param_names") or [
-        f"param{i}" for i in range(count)
+        f"param_{i}" for i in range(count)
     ]
     if len(names) != count:
         raise RegistryError(

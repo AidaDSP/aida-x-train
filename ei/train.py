@@ -96,7 +96,7 @@ def load_ei_features(data_dir: str, window_samples: int):
         raise ValueError(
             f"Feature vector size {n_features} != {window_samples} samples "
             f"x {N_SENSORS} sensors = {expected}. "
-            f"EI project must use fixed axes: input_audio, param0, param1, target_audio."
+            f"EI project must use fixed axes: input_audio, param_0, param_1, target_audio."
         )
 
     X_train = X_train_flat.reshape(-1, window_samples, N_SENSORS).astype(np.float32)
