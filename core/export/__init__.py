@@ -171,9 +171,10 @@ def _export_simple_rnn(
             if unit_type == "LSTM":
                 c = settled[1][i].cpu().numpy().flatten()
                 layer["weights"].append(c)
+        sr = int(mc.get("samplerate", 48000))
         LOGGER.info(
             "Settled state computed over %d samples of silence (%.1f s @ %d Hz)",
-            settle_samples, settle_samples / config.samplerate, config.samplerate
+            settle_samples, settle_samples / sr, sr
         )
 
     return model_dict
