@@ -231,15 +231,24 @@ def _axes_from_config(cfg: Dict):
 # Commands
 
 def cmd_configure_dsp(args):
-    """Sets DSP block axes to match the config's param count."""
+    """Checks DSP block and reports expected axes for this config.
+
+    For the Raw Data block type the axes are determined by the data you upload,
+    not by a server-side config call. This command fetches the current block
+    state and prints what axes the uploaded data should have.
+    """
     cfg = _load_config(args.config)
     pid = _project_id()
     dsp_id = _find_dsp_block(pid)
     axes = _axes_from_config(cfg)
-    print(f"Setting DSP block {dsp_id} axes: {axes}")
-    result = _patch(_url("setDspConfig", project_id=pid, dsp_id=dsp_id),
-                    {"config": {"axes": json.dumps(axes)}})
-    print("OK" if result.get("success") else f"Warning: {result}")
+    result = _get(_url("getDspConfig", project_id=pid, dsp_id=dsp_id))
+    current_axes = result.get("dsp", {}).get("inputAxes", [])
+    print(f"DSP block {dsp_id} current axes : {current_axes}")
+    print(f"Config expects axes             : {axes}")
+    if current_axes and current_axes != axes:
+        print("Axes differ — uploading new data will update them after feature regeneration.")
+    else:
+        print("Axes match.")
 
 
 def cmd_prepare(args):
