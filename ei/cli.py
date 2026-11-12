@@ -351,11 +351,11 @@ def cmd_status(args):
 
     while True:
         result = _get(_url("getJobStatus", project_id=pid, job_id=job_id))
-        job = result.get("job", {})
-        state   = job.get("finishedAt") and "finished" or job.get("startedAt") and "running" or "queued"
-        success = job.get("success")
-        print(f"Job {job_id}: {state}"
-              + (f" success={success}" if state == "finished" else ""))
+        job     = result.get("job", {})
+        finished = job.get("finished") or job.get("finishedAt")
+        success  = job.get("finishedSuccessful") if finished else None
+        state    = "finished" if finished else ("running" if job.get("started") else "queued")
+        print(f"Job {job_id}: {state}" + (f" success={success}" if state == "finished" else ""))
         if state == "finished" or not poll:
             break
         time.sleep(10)
