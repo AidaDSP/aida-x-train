@@ -84,20 +84,21 @@ def parse_args():
     return p.parse_known_args()[0]
 
 
-def load_ei_features(data_dir: str, window_samples: int):
-    """Loads EI pre-split .npy arrays. Always expects N_SENSORS columns."""
+def load_ei_features(data_dir: str):
+    """Loads EI pre-split .npy arrays. Reshapes to (-1, window_samples, N_SENSORS)."""
     X_train_flat = np.load(os.path.join(data_dir, "X_split_train.npy"), mmap_mode="r")
     X_test_flat  = np.load(os.path.join(data_dir, "X_split_test.npy"),  mmap_mode="r")
     print(f"Raw train: {X_train_flat.shape}  test: {X_test_flat.shape}")
 
     n_features = X_train_flat.shape[1]
-    expected   = window_samples * N_SENSORS
-    if n_features != expected:
+    if n_features % N_SENSORS != 0:
         raise ValueError(
-            f"Feature vector size {n_features} != {window_samples} samples "
-            f"x {N_SENSORS} sensors = {expected}. "
+            f"Feature vector size {n_features} is not divisible by {N_SENSORS} sensors. "
             f"EI project must use fixed axes: input_audio, param_0, param_1, target_audio."
         )
+
+    window_samples = n_features // N_SENSORS
+    print(f"Features: {n_features} floats per window = {window_samples} samples x {N_SENSORS} sensors")
 
     X_train = X_train_flat.reshape(-1, window_samples, N_SENSORS).astype(np.float32)
     X_test  = X_test_flat.reshape( -1, window_samples, N_SENSORS).astype(np.float32)
@@ -177,7 +178,7 @@ def main():
           f"epochs={args.epochs} lr={args.learning_rate} sr={args.samplerate} "
           f"seg={args.segment_length} n_params={n_params}/{MAX_PARAMS}")
 
-    X_train, X_test = load_ei_features(args.data_directory, args.segment_length)
+    X_train, X_test = load_ei_features(args.data_directory)
 
     for subdir in ("dataset", "checkpoints", "logs", "artifacts"):
         os.makedirs(os.path.join(EXP_DIR, subdir), exist_ok=True)
