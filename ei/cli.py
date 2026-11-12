@@ -340,7 +340,7 @@ def cmd_upload(args):
 
 
 def cmd_generate_features(args):
-    """Triggers EI DSP feature generation job and waits for it."""
+    """Triggers EI DSP feature generation job and waits for all DSP worker jobs to finish."""
     pid    = _project_id()
     dsp_id = _find_dsp_block(pid)
     print(f"Generating features for DSP block {dsp_id}")
@@ -351,9 +351,25 @@ def cmd_generate_features(args):
     if not result.get("success"):
         raise SystemExit(f"Failed to start feature generation: {result}")
     job_id = result.get("id")
-    print(f"Feature job started: {job_id}")
-    poll_args = argparse.Namespace(job_id=job_id, poll=True)
-    cmd_status(poll_args)
+    print(f"Feature trigger job started: {job_id}")
+
+    # Wait for trigger job and spawned dsp-features worker jobs to complete
+    while True:
+        jobs = _get(f"/api/{pid}/jobs").get("jobs", [])
+        active = [
+            j for j in jobs
+            if not j.get("finished") and (
+                "dsp" in j.get("categoryKey", "").lower() or
+                "dsp" in j.get("key", "").lower() or
+                j.get("id") == job_id
+            )
+        ]
+        if not active:
+            break
+        active_ids = [j.get("id") for j in active]
+        print(f"Feature generation running ({len(active)} active job(s): {active_ids})...")
+        time.sleep(10)
+
     print("Features ready.")
 
 
