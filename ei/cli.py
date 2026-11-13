@@ -355,11 +355,11 @@ def cmd_upload(args):
             )
             try:
                 with urllib.request.urlopen(req) as r:
-                    print(f"  OK  {json_file.name}")
+                    print(f"  OK  {fpath.name}")
                     ok += 1
                     label_counter += 1
             except urllib.error.HTTPError as e:
-                print(f"  ERR {json_file.name}: HTTP {e.code} {e.read().decode()}")
+                print(f"  ERR {fpath.name}: HTTP {e.code} {e.read().decode()}")
                 err += 1
 
     print(f"Upload done: {ok} OK, {err} failed")
