@@ -11,9 +11,9 @@
     "parameters": [
         {
             "name": "Number of training cycles",
-            "value": "100",
+            "value": "400",
             "type": "int",
-            "help": "Number of training epochs.",
+            "help": "Number of training epochs (up to 500, recommended 100-400).",
             "param": "epochs"
         },
         {
@@ -22,6 +22,20 @@
             "type": "float",
             "help": "Adam optimizer learning rate.",
             "param": "learning-rate"
+        },
+        {
+            "name": "Minimum learning rate",
+            "value": "0.000001",
+            "type": "float",
+            "help": "Floor for learning rate reductions. Training will not reduce the rate below this value.",
+            "param": "min-learning-rate"
+        },
+        {
+            "name": "Early stopping patience (epochs)",
+            "value": "20",
+            "type": "int",
+            "help": "Stop training early if validation loss does not improve for this many epochs (0 disables).",
+            "param": "early-stopping-patience"
         },
         {
             "name": "Model architecture",
