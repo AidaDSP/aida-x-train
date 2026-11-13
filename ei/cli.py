@@ -462,6 +462,137 @@ def cmd_download(args):
     print(f"Saved {dest} ({len(data)} bytes)")
 
 
+def cmd_cancel(args):
+    """Cancels active jobs in the Edge Impulse project."""
+    pid = _project_id()
+    job_id = getattr(args, "job_id", None)
+    auto_yes = getattr(args, "yes", False)
+
+    if job_id:
+        target_ids = [int(job_id)]
+    else:
+        jobs = _get(f"/api/{pid}/jobs").get("jobs", [])
+        active = [j for j in jobs if not j.get("finished")]
+        if not active:
+            print("No active jobs running in project.")
+            return 0
+        target_ids = [int(j["id"]) for j in active]
+
+    print(f"Target jobs to cancel: {target_ids}")
+    if not auto_yes:
+        try:
+            confirm = input(f"Are you sure you want to cancel job(s) {target_ids}? [y/N]: ").strip().lower()
+            if confirm not in ("y", "yes"):
+                print("Cancelled by user.")
+                return 0
+        except (EOFError, KeyboardInterrupt):
+            print("\nCancelled.")
+            return 0
+
+    for jid in target_ids:
+        url = f"{_BASE_URL}/api/{pid}/jobs/{jid}/cancel"
+        req = urllib.request.Request(
+            url, data=b"{}", method="POST",
+            headers={"x-api-key": _api_key(), "Content-Type": "application/json"}
+        )
+        try:
+            with urllib.request.urlopen(req) as r:
+                res = json.loads(r.read())
+                print(f"  Job {jid} cancel: {res.get('success', res)}")
+        except Exception as e:
+            print(f"  Job {jid} cancel error: {e}")
+    return 0
+
+
+def cmd_evaluate(args):
+    """Evaluates an exported model.aidax on a dataset split and prints ESR, SNR, MAE."""
+    import math
+    import numpy as np
+
+    exp_dir = Path(args.experiment)
+    model_path = getattr(args, "model", None)
+    if not model_path:
+        model_path = exp_dir / "artifacts" / "model.aidax"
+    else:
+        model_path = Path(model_path)
+
+    if not model_path.exists():
+        raise SystemExit(f"Model file not found: {model_path}")
+
+    data_dir = getattr(args, "data_dir", None)
+    if not data_dir:
+        data_dir = exp_dir / "dataset"
+    else:
+        data_dir = Path(data_dir)
+
+    split = getattr(args, "split", "test")
+    x_file = data_dir / f"x_{split}.npy"
+    y_file = data_dir / f"y_{split}.npy"
+
+    if not x_file.exists() or not y_file.exists():
+        raise SystemExit(f"Dataset split not found under {data_dir} (need x_{split}.npy, y_{split}.npy)")
+
+    x_test = np.load(x_file)
+    y_test = np.load(y_file)
+    if x_test.ndim == 1:
+        x_test = x_test[:, None]
+    if y_test.ndim == 1:
+        y_test = y_test[:, None]
+
+    with open(model_path) as f:
+        d = json.load(f)
+
+    lstm_layers = [l for l in d["layers"] if l["type"] == "lstm"]
+    dense_layers = [l for l in d["layers"] if l["type"] == "dense"]
+    if not lstm_layers or not dense_layers:
+        raise SystemExit("Unsupported model architecture in .aidax (requires LSTM + Dense)")
+
+    lstm_layer = lstm_layers[0]
+    dense_layer = dense_layers[0]
+
+    w_ih = np.array(lstm_layer["weights"][0])
+    w_hh = np.array(lstm_layer["weights"][1])
+    bias = np.array(lstm_layer["weights"][2])
+    h_state = np.array(lstm_layer["weights"][3], copy=True) if len(lstm_layer["weights"]) > 3 else np.zeros(w_hh.shape[0])
+    c_state = np.array(lstm_layer["weights"][4], copy=True) if len(lstm_layer["weights"]) > 4 else np.zeros(w_hh.shape[0])
+
+    d_w = np.array(dense_layer["weights"][0])
+    d_b = np.array(dense_layer["weights"][1])
+
+    hidden_size = len(h_state)
+    out_samples = []
+
+    def sigmoid(v):
+        return 1.0 / (1.0 + np.exp(-v))
+
+    for i in range(len(x_test)):
+        sample_in = x_test[i, :1]
+        gates = np.dot(sample_in, w_ih) + np.dot(h_state, w_hh) + bias
+        H = hidden_size
+        i_gate = sigmoid(gates[0*H : 1*H])
+        f_gate = sigmoid(gates[1*H : 2*H])
+        g_gate = np.tanh(gates[2*H : 3*H])
+        o_gate = sigmoid(gates[3*H : 4*H])
+        c_state = f_gate * c_state + i_gate * g_gate
+        h_state = o_gate * np.tanh(c_state)
+        y_sample = np.dot(h_state, d_w) + d_b
+        out_samples.append(y_sample[0])
+
+    pred = np.array(out_samples).flatten()
+    target = y_test.flatten()
+    err = target - pred
+    esr = float(np.sum(err**2) / np.sum(target**2))
+    snr = -10.0 * math.log10(esr) if esr > 0 else math.inf
+    mae = float(np.mean(np.abs(err)))
+
+    print(f"=== Evaluation of {model_path.name} on {split} split ({len(target)} samples) ===")
+    print(f"  ESR : {esr:.6f}")
+    print(f"  SNR : {snr:.2f} dB")
+    print(f"  MAE : {mae:.6f}")
+    print("==========================================================")
+    return 0
+
+
 def cmd_create_project(args):
     """Creates a new EI project and configures its impulse for this config.
 
@@ -607,6 +738,15 @@ def build_parser():
 
     with_experiment(sub.add_parser("download",  help="download model.aidax from EI"))
 
+    cancel_p = sub.add_parser("cancel", help="cancel active jobs in Edge Impulse project")
+    cancel_p.add_argument("--job-id", default=None, help="specific job ID to cancel (default: all active jobs)")
+    cancel_p.add_argument("-y", "--yes", action="store_true", help="do not prompt for confirmation")
+
+    eval_p = with_experiment(sub.add_parser("evaluate", help="evaluate exported model.aidax on a dataset split"))
+    eval_p.add_argument("--model", default=None, help="path to model.aidax (default: <experiment>/artifacts/model.aidax)")
+    eval_p.add_argument("--data-dir", default=None, help="path to dataset directory (default: <experiment>/dataset)")
+    eval_p.add_argument("--split", default="test", choices=["train", "val", "test"], help="dataset split to evaluate (default: test)")
+
     return p
 
 
@@ -623,6 +763,8 @@ def main():
         "train":             cmd_train,
         "status":            cmd_status,
         "download":          cmd_download,
+        "cancel":            cmd_cancel,
+        "evaluate":          cmd_evaluate,
     }
     dispatch[args.command](args)
 
