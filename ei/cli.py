@@ -293,7 +293,7 @@ def cmd_prepare(args):
 
 
 def cmd_upload(args):
-    """Uploads EI JSON files to EI ingestion API with HMAC signing."""
+    """Uploads EI CBOR/JSON files to EI ingestion API with HMAC signing."""
     exp_dir  = Path(args.experiment)
     ei_dir   = exp_dir / "ei_dataset"
     if not ei_dir.exists():
@@ -307,22 +307,48 @@ def cmd_upload(args):
                          "then export EI_HMAC_KEY=<key>")
     print(f"Uploading to project {pid}")
 
+    import hmac as _hmac
+    import hashlib
+    import time
+    try:
+        import cbor2 as _cbor2
+    except ImportError:
+        _cbor2 = None
+
     ok = err = 0
     label_counter = 0
     for category, subdir in [("training", "training"), ("testing", "testing")]:
-        for json_file in sorted((ei_dir / subdir).glob("*.json")):
+        files = sorted(list((ei_dir / subdir).glob("*.cbor")) + list((ei_dir / subdir).glob("*.json")))
+        for fpath in files:
+            is_cbor = fpath.suffix == ".cbor"
             url = f"https://ingestion.edgeimpulse.com/api/{category}/data"
-            with open(json_file) as f:
-                payload = json.load(f)
-            payload = _sign_payload(payload, hmac_key)
-            data = json.dumps(payload).encode()
+
+            if is_cbor:
+                if _cbor2 is None:
+                    raise SystemExit("cbor2 package required for uploading .cbor files")
+                with open(fpath, "rb") as f:
+                    payload = _cbor2.load(f)
+                payload["protected"]["iat"] = int(time.time())
+                payload["signature"] = "0" * 64
+                raw_cbor = _cbor2.dumps(payload)
+                sig = _hmac.new(hmac_key.encode(), raw_cbor, hashlib.sha256).hexdigest()
+                payload["signature"] = sig
+                data = _cbor2.dumps(payload)
+                content_type = "application/cbor"
+            else:
+                with open(fpath) as f:
+                    payload = json.load(f)
+                payload = _sign_payload(payload, hmac_key)
+                data = json.dumps(payload).encode()
+                content_type = "application/json"
+
             req = urllib.request.Request(
                 url, data=data, method="POST",
                 headers={
                     "x-api-key": _api_key(),
-                    "x-file-name": json_file.name,
+                    "x-file-name": fpath.name,
                     "x-label": str(label_counter),
-                    "Content-Type": "application/json",
+                    "Content-Type": content_type,
                 },
             )
             try:

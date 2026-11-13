@@ -506,10 +506,15 @@ def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=No
                 x = x[:m]
                 y = y[:m]
 
-            # EI ingestion limit is 128 MB per file. At ~22 bytes per float
-            # in JSON, chunk into segments that stay well under that.
+            # Write CBOR (Concise Binary Object Representation) files.
+            # CBOR stores IEEE-754 32-bit floats natively without ASCII string parsing overhead,
+            # speeding up Edge Impulse cloud ingestion and feature generation significantly.
+            import cbor2 as _cbor2
+
+            # In CBOR binary mode, limit chunk size to stay safely under 90 MB.
+            # At 4 channels x 4 bytes = 16 bytes per timestep, 90 MB is ~5.6M samples.
             n_sensors_local = 1 + MAX_EI_PARAMS + 1   # fixed: input + MAX_EI_PARAMS + target
-            max_samples_per_file = (90 * 1024 * 1024) // (22 * n_sensors_local)
+            max_samples_per_file = (80 * 1024 * 1024) // (5 * n_sensors_local)
             chunk_idx = 0
             for chunk_start in range(0, m, max_samples_per_file):
                 chunk_end = min(chunk_start + max_samples_per_file, m)
@@ -517,10 +522,10 @@ def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=No
                 cy = y[chunk_start:chunk_end]
                 cm = len(cx)
 
-                cols = [cx.tolist()]
+                cols = [cx.astype(np.float32).tolist()]
                 for pname in padded_param_names:
                     cols.append([float(param_vals.get(pname, 0.0))] * cm)
-                cols.append(cy.tolist())
+                cols.append(cy.astype(np.float32).tolist())
                 values = list(zip(*cols))
 
                 payload = {
@@ -531,13 +536,13 @@ def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=No
                         "device_type":  "AIDA-X_TRAINER",
                         "interval_ms":  1000.0 / samplerate,
                         "sensors":      sensors,
-                        "values":       [list(row) for row in values],
+                        "values":       values,
                     },
                 }
-                fname = f"{idx_label}_{param_label}_{category}_{chunk_idx}.json"
+                fname = f"{idx_label}_{param_label}_{category}_{chunk_idx}.cbor"
                 fpath = os.path.join(dir_path, fname)
-                with open(fpath, "w") as f:
-                    _json.dump(payload, f)
+                with open(fpath, "wb") as f:
+                    f.write(_cbor2.dumps(payload))
                 if category == "train":
                     total_train += 1
                 else:
