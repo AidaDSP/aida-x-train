@@ -72,9 +72,11 @@ def parse_args():
     p.add_argument("--dc-weight",       type=float, default=0.25)
     p.add_argument("--pre-filt",        default="awlp")
     # Training
-    p.add_argument("--epochs",          type=int,   default=100)
-    p.add_argument("--learning-rate",   type=float, default=5e-3)
-    p.add_argument("--samplerate",      type=int,   default=48000)
+    p.add_argument("--epochs",                  type=int,   default=400)
+    p.add_argument("--learning-rate",           type=float, default=5e-3)
+    p.add_argument("--min-learning-rate",       type=float, default=1e-6)
+    p.add_argument("--early-stopping-patience", type=int,   default=20)
+    p.add_argument("--samplerate",              type=int,   default=48000)
     p.add_argument("--segment-length",  type=int,   default=24000)
     p.add_argument("--batch-size",      type=int,   default=16)
     p.add_argument("--warmup-length",   type=int,   default=1000)
@@ -155,6 +157,8 @@ def build_config(args, n_params: int, exp_dir: str) -> str:
         "training": {
             "epochs": args.epochs,
             "learning_rate": args.learning_rate,
+            "min_learning_rate": args.min_learning_rate,
+            "early_stopping_patience": args.early_stopping_patience,
             "batch_size": args.batch_size,
             "segment_length": args.segment_length,
             "warmup_length": args.warmup_length,
