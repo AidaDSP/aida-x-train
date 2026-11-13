@@ -20,6 +20,8 @@ and output signals, exporting them for real-time execution in
 
 - **SimpleRNN** — Stacked recurrent layers (LSTM or GRU) followed by a linear mixer,
   optionally conditioned on external parameter channels (e.g. Gain, Tone, Volume knobs).
+  Based on the seminal virtual analog modeling research by [Wright, Damskägg & Välimäki (2020)](https://www.mdpi.com/2076-3417/10/3/766)
+  and Alec Wright's [Automated-GuitarAmpModelling](https://github.com/Alec-Wright/Automated-GuitarAmpModelling) repository.
   Trained models export with **settled initial hidden states** computed on silence,
   eliminating startup clicks during preset switching.
 - **WaveNet** — A feed-forward conditional WaveNet with summed skip connections,
@@ -373,13 +375,24 @@ The UI is decoupled from the training engine: it constructs valid v2 configurati
 
 ---
 
-## Academic References & Acknowledgments
+## Credits & Acknowledgments
+
+This project builds directly upon pioneering work across the audio DSP and neural modeling open-source community:
+
+- **Alec Wright**: For foundational research in real-time neural guitar amplifier emulation, the perceptual `awlp` loss formulation, and the original [Automated-GuitarAmpModelling](https://github.com/Alec-Wright/Automated-GuitarAmpModelling) repository that catalyzed open-source virtual analog modeling.
+- **Jatin Chowdhury**: For creating [RTNeural](https://github.com/jatinchowdhury18/RTNeural), the lightweight, highly optimized, multi-backend (Eigen, XSIMD, STL) real-time neural network inference engine that powers AIDA-X across embedded platforms and desktop DAWs.
+- **Steven Atkinson**: For [neural-amp-modeler (NAM)](https://github.com/sdatkinson/neural-amp-modeler), calibration transient detection heuristics, and advancing deep learning for guitar tone.
+- **Oleg Kapitonov**: For [tubeAmp-Designer](https://github.com/olegkapitonov/tubeAmp-Designer.git) and the edge-of-breakup non-linear test excitation methodologies.
+
+---
+
+## Academic References
 
 The architectures, losses, and signal generation methods are based on published literature:
 
-### Recurrent Audio Modeling
-1. **Wright, Damskägg & Välimäki**, *Real-Time Guitar Amplifier Emulation with Deep Learning*, Applied Sciences 10(3):766, 2020. [DOI: 10.3390/app10030766](https://www.mdpi.com/2076-3417/10/3/766).
-2. **Wright & Välimäki**, *Perceptual Loss Function for Neural Modelling of Audio Systems*, arXiv:1911.08922, 2019. [arXiv:1911.08922](https://arxiv.org/abs/1911.08922).
+### Recurrent Audio Modeling & Perceptual Loss
+1. **Wright, Damskägg & Välimäki**, *Real-Time Guitar Amplifier Emulation with Deep Learning*, Applied Sciences 10(3):766, 2020. [DOI: 10.3390/app10030766](https://www.mdpi.com/2076-3417/10/3/766). Reference code: [Automated-GuitarAmpModelling](https://github.com/Alec-Wright/Automated-GuitarAmpModelling).
+2. **Wright & Välimäki**, *Perceptual Loss Function for Neural Modelling of Audio Systems*, arXiv:1911.08922, 2019. [arXiv:1911.08922](https://arxiv.org/abs/1911.08922). (Source of the `awlp` A-weighting + low-pass filter cascade).
 
 ### Feed-Forward WaveNet Architectures
 3. **van den Oord et al.**, *WaveNet: A Generative Model for Raw Audio*, arXiv:1609.03499, 2016. [arXiv:1609.03499](https://arxiv.org/abs/1609.03499).
