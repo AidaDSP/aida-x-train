@@ -132,6 +132,9 @@ def phase_evaluate(args: argparse.Namespace) -> int:
         checkpoint=args.checkpoint,
         audio=args.audio,
         split=args.split,
+        csv_path=args.csv,
+        custom_input=args.input,
+        custom_target=args.target,
     )
     experiment.mark_complete("evaluate", **summary)
     return 0
@@ -248,6 +251,18 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument(
         "--split", default="test", choices=("train", "val", "test"),
         help="which split to measure",
+    )
+    evaluate.add_argument(
+        "--csv", default=None,
+        help="path to region markers CSV to compute per-chunk sorted ESR breakdown",
+    )
+    evaluate.add_argument(
+        "--input", default=None,
+        help="path to custom input audio file for evaluation",
+    )
+    evaluate.add_argument(
+        "--target", default=None,
+        help="path to custom target audio file for evaluation",
     )
     evaluate.add_argument(
         "--esr-over-time",

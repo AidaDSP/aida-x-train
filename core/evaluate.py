@@ -116,6 +116,9 @@ def run(
     checkpoint: str = "best",
     audio: Optional[str] = None,
     split: str = "test",
+    csv_path: Optional[str] = None,
+    custom_input: Optional[str] = None,
+    custom_target: Optional[str] = None,
 ) -> Dict[str, Any]:
     config = experiment.config
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -136,13 +139,34 @@ def run(
     model.load_state_dict(state["model"])
     model.eval()
 
-    x_path = experiment.dataset_dir / f"x_{split}.npy"
-    y_path = experiment.dataset_dir / f"y_{split}.npy"
-    if not x_path.is_file():
-        raise RuntimeError(f"no '{split}' split; re-run prepare with a csv defining one")
+    samplerate = config.samplerate
+    chunks_results = []
 
-    x = torch.from_numpy(np.load(x_path)).to(device).unsqueeze(1)
-    y = torch.from_numpy(np.load(y_path)).to(device).unsqueeze(1)
+    # Handle custom input/target/csv or fall back to experiment split
+    if custom_input and custom_target:
+        from .dataset.prepare import _load_audio, align
+        LOGGER.info("Evaluating custom audio pair: %s vs %s", Path(custom_input).name, Path(custom_target).name)
+        inp_sig, _ = _load_audio(Path(custom_input), samplerate)
+        tgt_sig, _ = _load_audio(Path(custom_target), samplerate)
+        tgt_sig = align(inp_sig, tgt_sig, samplerate)
+        min_len = min(len(inp_sig), len(tgt_sig))
+        inp_sig, tgt_sig = inp_sig[:min_len], tgt_sig[:min_len]
+
+        x_raw = inp_sig[:, None] if channels == 1 else np.column_stack([inp_sig] + [np.zeros_like(inp_sig)] * (channels - 1))
+        y_raw = tgt_sig[:, None]
+
+        x = torch.from_numpy(x_raw).to(device).unsqueeze(1)
+        y = torch.from_numpy(y_raw).to(device).unsqueeze(1)
+    else:
+        x_path = experiment.dataset_dir / f"x_{split}.npy"
+        y_path = experiment.dataset_dir / f"y_{split}.npy"
+        if not x_path.is_file():
+            raise RuntimeError(f"no '{split}' split; re-run prepare with a csv defining one")
+
+        x_raw = np.load(x_path)
+        y_raw = np.load(y_path)
+        x = torch.from_numpy(x_raw).to(device).unsqueeze(1)
+        y = torch.from_numpy(y_raw).to(device).unsqueeze(1)
 
     if recurrent:
         model.reset_hidden()
@@ -152,6 +176,51 @@ def run(
 
     raw_esr = esr(predicted, y)
     raw_dc = dc_error(predicted, y)
+
+    # Evaluate per-region ESR from CSV if available
+    active_csv = csv_path or config.params.csv
+    if active_csv and Path(active_csv).is_file():
+        import csv as _csv
+        rows = []
+        with open(active_csv, newline="", encoding="utf-8-sig") as h:
+            reader = _csv.reader(h)
+            next(reader, None)
+            for row in reader:
+                if len(row) >= 4 and row[2].strip().isdigit():
+                    rows.append(row)
+
+        ref_sr = samplerate
+        for r in rows:
+            if r[1].strip().lower() == "samplerate":
+                ref_sr = int(r[3])
+                break
+
+        scale = float(samplerate) / float(ref_sr)
+        sig_len = len(predicted)
+
+        for r in rows:
+            r_name = r[1].strip()
+            # Skip annotations
+            if r_name.lower() in ("samplerate", "blips", "noise", "end") or r_name.endswith("_"):
+                continue
+            r_start = int(int(r[2]) * scale)
+            r_end = int(int(r[3]) * scale)
+            if r_start < sig_len and r_end > r_start:
+                c_end = min(r_end, sig_len)
+                p_c = predicted[r_start:c_end]
+                y_c = y[r_start:c_end]
+                c_esr = esr(p_c, y_c)
+                c_snr = snr_db(c_esr)
+                c_sec = (c_end - r_start) / samplerate
+                chunks_results.append({
+                    "name": r_name,
+                    "seconds": round(c_sec, 2),
+                    "esr": c_esr,
+                    "snr_db": c_snr,
+                })
+
+        # Sort chunks from lowest ESR (best performance) to highest ESR
+        chunks_results.sort(key=lambda item: item["esr"])
 
     # The same quantity the training loss sees, for continuity with the logs.
     criterion = losses.build(config.model, samplerate=config.samplerate).to(device)
@@ -177,6 +246,7 @@ def run(
         "training_loss": float(total),
         "training_loss_terms": {k: float(v) for k, v in terms.items()},
         "epoch": int(state.get("epoch", -1)) + 1,
+        "chunks": chunks_results,
     }
 
     LOGGER.info("Evaluated %s split (%.2f s, %s checkpoint)", split, results["seconds"], checkpoint)
@@ -185,6 +255,13 @@ def run(
         LOGGER.info("  ESR pre-emph   %.6f   (filter '%s')", pre_esr, pre_filt)
     LOGGER.info("  DC             %.6f", raw_dc)
     LOGGER.info("  training loss  %.6f", results["training_loss"])
+
+    if chunks_results:
+        LOGGER.info("\n=== Regional Performance Breakdown (Sorted by ESR) ===")
+        for rank, ch in enumerate(chunks_results, 1):
+            LOGGER.info("  [%d] %-20s (%.2f s) : ESR = %.6f  (SNR = %5.2f dB)",
+                        rank, ch["name"], ch["seconds"], ch["esr"], ch["snr_db"])
+        LOGGER.info("========================================================\n")
 
     out_path = experiment.log_dir / f"evaluation_{split}_{checkpoint}.json"
     with open(out_path, "w") as handle:
