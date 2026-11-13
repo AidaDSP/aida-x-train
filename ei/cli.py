@@ -489,12 +489,13 @@ def _configure_impulse(pid: str, cfg: Dict) -> None:
     """Creates/updates the EI project impulse with axes and window from config.
 
     This must be called before uploading data so EI knows the sensor axis names
-    and window parameters. The axes are derived from the config's param names.
+    and window parameters. The window is 500 ms (or training.segment_ms).
     """
-    axes = _axes_from_config(cfg)
-    sr   = cfg.get("model_config", {}).get("samplerate", 48000)
-    win  = cfg.get("training", {}).get("segment_length", 24000)
-    win_ms = round(1000.0 * win / sr)
+    axes   = _axes_from_config(cfg)
+    sr     = int(cfg.get("model_config", {}).get("samplerate", 48000))
+    win_ms = int(round(float(cfg.get("training", {}).get("segment_ms", 500.0))))
+    if "segment_length" in cfg.get("training", {}):
+        win_ms = int(round(1000.0 * float(cfg["training"]["segment_length"]) / sr))
 
     # Get existing impulse to preserve dsp/learn block IDs
     existing = _get(_url("getImpulse", project_id=pid)).get("impulse", {})

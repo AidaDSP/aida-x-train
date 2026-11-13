@@ -417,6 +417,11 @@ def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=No
     datasets     = params_cfg.get("datasets", [])
     csv_path_cfg = params_cfg.get("csv", "")
     samplerate   = int(config.get("model_config", {}).get("samplerate", 48000))
+    # Segment duration is 500 ms (0.5 s), derived from samplerate:
+    # at 48000 Hz -> 24000 samples; at 44100 Hz -> 22050 samples.
+    # Can also be explicitly specified via training.segment_length.
+    segment_ms = float(config.get("training", {}).get("segment_ms", 500.0))
+    segment_length = int(config.get("training", {}).get("segment_length", int(round(segment_ms * samplerate / 1000.0))))
 
     param_names = sorted(datasets[0]["params"].keys()) if datasets and datasets[0].get("params") else []
 
@@ -506,21 +511,22 @@ def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=No
                 x = x[:m]
                 y = y[:m]
 
-            # Write CBOR (Concise Binary Object Representation) files.
-            # CBOR stores IEEE-754 32-bit floats natively without ASCII string parsing overhead,
-            # speeding up Edge Impulse cloud ingestion and feature generation significantly.
+            # Write pre-windowed CBOR files matching the training segment length.
+            # When each file's length matches the impulse window size exactly, Edge Impulse
+            # creates 1 window per file instantly without expensive sliding-window loops.
             import cbor2 as _cbor2
 
-            # In CBOR binary mode, limit chunk size to stay strictly under the 100 MB ingestion limit.
-            # At 4 channels with CBOR float32 array framing (~36 bytes per row),
-            # 2,000,000 samples produces ~70 MB files, well below the 100 MB limit.
-            max_samples_per_file = 2_000_000
+            max_samples_per_file = segment_length
             chunk_idx = 0
             for chunk_start in range(0, m, max_samples_per_file):
                 chunk_end = min(chunk_start + max_samples_per_file, m)
                 cx = x[chunk_start:chunk_end]
                 cy = y[chunk_start:chunk_end]
                 cm = len(cx)
+
+                # Discard trailing incomplete segments shorter than segment_length so all windows match
+                if cm < segment_length and chunk_start > 0:
+                    continue
 
                 cols = [cx.astype(np.float32).tolist()]
                 for pname in padded_param_names:
@@ -547,7 +553,6 @@ def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=No
                     total_train += 1
                 else:
                     total_test += 1
-                print(f"  {fname}  ({cm} samples)")
                 chunk_idx += 1
 
         _write_segment(train_bounds, "train", train_dir, entry_idx)
