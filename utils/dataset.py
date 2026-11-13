@@ -468,16 +468,14 @@ def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=No
         inp_data = inp_data[:n]
         tgt_data = tgt_data[:n]
 
-        # Determine train/test bounds from CSV or fall back to 80/20
+        # Determine train/test bounds from CSV using core/dataset/prepare logic
         csv_path = csv_path_cfg if csv_path_cfg and os.path.exists(csv_path_cfg) else ""
         if csv_path:
-            info = convert_csv_to_info(csv_path)
-            train_bounds, test_bounds = parse_info(info)
-            # convert sample indices from native rate to config rate
-            if inp_sr != samplerate:
-                scale = samplerate / inp_sr
-                train_bounds = [(k, (int(s*scale), int(e*scale))) for k, (s,e) in train_bounds]
-                test_bounds  = [(k, (int(s*scale), int(e*scale))) for k, (s,e) in test_bounds]
+            from pathlib import Path as _Path
+            from core.dataset.prepare import _regions_from_csv
+            regions = _regions_from_csv(_Path(csv_path), samplerate=samplerate, original_samplerate=inp_sr)
+            train_bounds = [("train", b) for b in regions.get("train", [])]
+            test_bounds  = [("test", b) for b in regions.get("val", []) + regions.get("test", [])]
         else:
             train_bounds = []
             test_bounds  = []
