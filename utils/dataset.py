@@ -469,6 +469,10 @@ def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=No
             g = _gcd(tgt_sr, samplerate)
             tgt_data = _rp(tgt_data, samplerate // g, tgt_sr // g).astype(np.float32)
 
+        # Time-align target audio to input audio using proximity-anchored xcorr
+        from core.dataset.prepare import align
+        tgt_data = align(inp_data, tgt_data, samplerate)
+
         n = min(len(inp_data), len(tgt_data))
         inp_data = inp_data[:n]
         tgt_data = tgt_data[:n]
