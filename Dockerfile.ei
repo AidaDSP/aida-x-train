@@ -7,6 +7,7 @@ WORKDIR /app
 # numpy<2 required: torch 2.0.1 was compiled against numpy 1.x
 RUN pip3 --no-cache-dir install \
     "numpy<2" \
+    cbor2==5.6.5 \
     librosa==0.10.0 \
     auraloss==0.4.0 \
     tensorboard==2.11.0 \
