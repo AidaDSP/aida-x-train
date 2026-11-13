@@ -3,7 +3,7 @@
 """
 Synthetic EI dataset generation.
 
-Produces Edge Impulse Data Acquisition JSON files with N parameter axes
+Produces Edge Impulse Data Acquisition CBOR or JSON files with N parameter axes
 (N <= 2, matching the practical limit of real captures — more parameters
 mean a Cartesian explosion of recording sessions that most builders
 cannot fulfil).
@@ -13,8 +13,9 @@ growth curve, engineered to systematically probe amplifier edge-of-breakup
 non-linearities across dynamic ranges and frequencies. This approach is inspired
 by Oleg Kapitonov's tubeAmp-Designer project (https://github.com/olegkapitonov/tubeAmp-Designer.git).
 
-Sensor axis layout for N params:
-    [input_audio, param_1, ..., param_N, target_audio]
+Sensor axis layout matches the fixed 4-sensor schema:
+    [input_audio, param_0, param_1, target_audio]
+Unused parameter channels are zero-padded.
 
 Copyright (c) 2025 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
@@ -28,9 +29,20 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
+try:
+    import cbor2
+except ImportError:
+    cbor2 = None
+
 # Practical upper limit: 2 params → 5×5 = 25 combinations.
 # 3 params → 125 combinations, recording sessions become impractical.
 MAX_PARAMS = 2
+FIXED_EI_SENSORS = [
+    {"name": "input_audio", "units": "wav"},
+    {"name": "param_0",     "units": "knob"},
+    {"name": "param_1",     "units": "knob"},
+    {"name": "target_audio", "units": "wav"},
+]
 
 # Default parameter grid: 5 evenly-spaced values skipping 0.0 (mute/noise).
 DEFAULT_PARAM_STEPS = [0.1, 0.3, 0.5, 0.8, 1.0]
@@ -38,21 +50,18 @@ DEFAULT_PARAM_STEPS = [0.1, 0.3, 0.5, 0.8, 1.0]
 
 def _build_payload(
     param_values: List[float],
-    param_names: List[str],
     duration_sec: float,
     sr: int,
 ) -> dict:
-    """Build one EI Data Acquisition JSON payload.
+    """Build one EI Data Acquisition payload conforming to fixed 4-sensor schema.
 
-    param_values: list of N normalised parameter values in [0, 1].
-    param_names:  list of N axis names, e.g. ["param_vol", "param_gain"].
+    param_values: list of up to MAX_PARAMS normalised parameter values in [0, 1].
     """
-    n = int(duration_sec * sr)
+    n = int(round(duration_sec * sr))
     t = np.arange(n) / sr
 
     # Dry input: logarithmic sine sweep modulated by an exponential/quadratic amplitude
     # envelope, engineered to stimulate the edge of breakup across frequencies and levels.
-    # Inspired by Oleg Kapitonov's tubeAmp-Designer (https://github.com/olegkapitonov/tubeAmp-Designer.git).
     silence_samples = int(0.05 * sr)  # 50 ms leading silence
     sweep_samples = n - silence_samples
     if sweep_samples > 0:
@@ -61,7 +70,6 @@ def _build_payload(
         beta = (sweep_samples / sr) / np.log(f1 / f0)
         phi = 2 * np.pi * beta * f0 * (np.power(f1 / f0, t_sweep / (sweep_samples / sr)) - 1.0)
         raw_sweep = np.sin(phi)
-        # Quadratic/exponential amplitude envelope (i / (N - 1))^2 to probe edge of breakup
         amp_env = (np.arange(sweep_samples) / max(1, sweep_samples - 1)) ** 2
         drive = np.zeros(n, dtype=np.float32)
         drive[silence_samples:] = (
@@ -71,7 +79,6 @@ def _build_payload(
         drive = np.zeros(n, dtype=np.float32)
 
     # Target: tanh non-linearity scaled by each param in sequence.
-    # First param drives gain, remaining params scale amplitude.
     gain_factor = 1.0 + param_values[0] * 5.0 if param_values else 1.0
     amp_scale = float(np.prod(param_values[1:])) if len(param_values) > 1 else 1.0
 
@@ -80,16 +87,16 @@ def _build_payload(
     tgt = np.zeros_like(drive)
     tgt[delay:] = (processed[:-delay] * amp_scale).astype(np.float32)
 
-    # Build columns: [input_audio, param_1, ..., param_N, target_audio]
-    cols = [drive]
-    for v in param_values:
-        cols.append(np.full(n, v, dtype=np.float32))
-    cols.append(tgt)
+    # Fixed 4-sensor layout: [input_audio, param_0, param_1, target_audio]
+    p0 = param_values[0] if len(param_values) > 0 else 0.0
+    p1 = param_values[1] if len(param_values) > 1 else 0.0
 
-    sensors = [{"name": "input_audio", "units": "wav"}]
-    for name in param_names:
-        sensors.append({"name": name, "units": "scalar"})
-    sensors.append({"name": "target_audio", "units": "wav"})
+    cols = [
+        drive.astype(np.float32),
+        np.full(n, p0, dtype=np.float32),
+        np.full(n, p1, dtype=np.float32),
+        tgt.astype(np.float32),
+    ]
 
     return {
         "protected": {"ver": "v1", "alg": "HS256", "iat": int(time.time())},
@@ -98,7 +105,7 @@ def _build_payload(
             "device_name": "AIDA-X_SYNTH",
             "device_type": "AIDA-X_TRAINER",
             "interval_ms": 1000.0 / sr,
-            "sensors": sensors,
+            "sensors": FIXED_EI_SENSORS,
             "values": np.column_stack(cols).tolist(),
         },
     }
@@ -106,25 +113,25 @@ def _build_payload(
 
 def generate_ei_dataset(
     out_dir: str,
-    num_params: int = 2,
-    param_names: Optional[List[str]] = None,
+    num_params: int = 1,
     param_steps: Optional[List[float]] = None,
-    train_duration_sec: float = 5.0,
+    train_duration_sec: float = 3.0,
     test_duration_sec: float = 1.0,
+    segment_ms: float = 500.0,
     sr: int = 48000,
+    fmt: str = "cbor",
 ) -> List[Tuple[Path, str]]:
-    """Generate a synthetic Edge Impulse dataset as JSON files.
+    """Generate a synthetic Edge Impulse dataset as pre-windowed CBOR or JSON files.
 
     Args:
-        out_dir:            Directory to write JSON files into.
-        num_params:         Number of parameter axes (1 or 2; max MAX_PARAMS).
-        param_names:        Axis names, e.g. ["param_vol", "param_gain"].
-                            Defaults to ["param_1", ..., "param_N"].
-        param_steps:        Grid values for every param. Defaults to
-                            DEFAULT_PARAM_STEPS.
-        train_duration_sec: Duration of each training sample.
-        test_duration_sec:  Duration of each test sample.
+        out_dir:            Directory to write files into.
+        num_params:         Number of active parameter axes (1 or 2; max MAX_PARAMS).
+        param_steps:        Grid values for every param. Defaults to DEFAULT_PARAM_STEPS.
+        train_duration_sec: Total duration of training audio per combination.
+        test_duration_sec:  Total duration of test audio per combination.
+        segment_ms:         Length of each pre-windowed chunk in ms (default: 500 ms).
         sr:                 Sample rate in Hz.
+        fmt:                Output format ("cbor" or "json").
 
     Returns:
         List of (path, category) tuples for the files written.
@@ -134,10 +141,8 @@ def generate_ei_dataset(
             f"num_params must be between 1 and {MAX_PARAMS}, got {num_params}"
         )
 
-    if param_names is None:
-        param_names = [f"param_{i+1}" for i in range(num_params)]
-    if len(param_names) != num_params:
-        raise ValueError("len(param_names) must equal num_params")
+    if fmt == "cbor" and cbor2 is None:
+        fmt = "json"
 
     if param_steps is None:
         param_steps = DEFAULT_PARAM_STEPS
@@ -145,31 +150,33 @@ def generate_ei_dataset(
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
-    # Cartesian product of parameter grid.
     combos = list(itertools.product(param_steps, repeat=num_params))
+    chunk_sec = segment_ms / 1000.0
 
     written = []
     for i, combo in enumerate(combos):
-        # EI pre-flight needs ≥2 distinct numeric labels; use combo index.
-        label = str(i)
-        name_parts = "_".join(
-            f"{n}_{v}" for n, v in zip(param_names, combo)
-        )
+        name_parts = "_".join(f"p{idx}_{v:.2f}" for idx, v in enumerate(combo))
 
-        for category, duration in (
+        for category, total_sec in (
             ("training", train_duration_sec),
             ("testing", test_duration_sec),
         ):
-            payload = _build_payload(list(combo), param_names, duration, sr)
-            fname = f"synth_{name_parts}_{category}.json"
-            fpath = out_path / fname
-            with open(fpath, "w") as f:
-                json.dump(payload, f)
-            written.append((fpath, category))
-            print(f"  wrote {fname}")
+            n_chunks = max(1, int(round(total_sec / chunk_sec)))
+            for ch_idx in range(n_chunks):
+                payload = _build_payload(list(combo), chunk_sec, sr)
+                ext = "cbor" if fmt == "cbor" else "json"
+                fname = f"synth_{name_parts}_{category}_{ch_idx:03d}.{ext}"
+                fpath = out_path / fname
+                if fmt == "cbor":
+                    with open(fpath, "wb") as f:
+                        f.write(cbor2.dumps(payload))
+                else:
+                    with open(fpath, "w") as f:
+                        json.dump(payload, f)
+                written.append((fpath, category))
 
     print(
-        f"Synthetic dataset: {num_params} param(s), "
-        f"{len(combos)} combinations → {len(written)} files in {out_dir}"
+        f"Synthetic dataset: {num_params} active param(s), "
+        f"{len(combos)} combinations → {len(written)} pre-windowed {fmt.upper()} files in {out_dir}"
     )
     return written

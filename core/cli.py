@@ -173,7 +173,8 @@ def cmd_generate_dataset(args: argparse.Namespace) -> int:
     generate_ei_dataset(
         args.out_directory,
         num_params=args.num_params,
-        param_names=args.param_names,
+        segment_ms=args.segment_ms,
+        fmt=args.format,
     )
     return 0
 
@@ -294,15 +295,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     gen = subparsers.add_parser("generate-dataset", help="generate a synthetic EI dataset")
     gen.add_argument(
-        "--out-directory", required=True, help="directory to write JSON files into"
+        "--out-directory", required=True, help="directory to write dataset files into"
     )
     gen.add_argument(
-        "--num-params", type=int, default=2,
-        help="number of parameter axes, 1 or 2 (default: 2)"
+        "--num-params", type=int, default=1, choices=[1, 2],
+        help="number of active parameter axes (1 or 2, default: 1)"
     )
     gen.add_argument(
-        "--param-names", nargs="+", default=None,
-        help="axis names, e.g. --param-names param_vol param_gain"
+        "--format", choices=["cbor", "json"], default="cbor",
+        help="output format (default: cbor)"
+    )
+    gen.add_argument(
+        "--segment-ms", type=float, default=500.0,
+        help="length of each pre-windowed chunk in ms (default: 500 ms)"
     )
     gen.set_defaults(func=cmd_generate_dataset)
 
