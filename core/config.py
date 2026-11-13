@@ -43,6 +43,9 @@ class TrainingConfig:
     batch_size: int = 16
     # Length in samples of one training segment.
     segment_length: int = 24000
+    # Optional duration in milliseconds of one training segment (e.g. 500 ms).
+    # When present, segment_length is derived as round(segment_ms * samplerate / 1000).
+    segment_ms: Optional[float] = None
     # Samples processed before the loss starts being accumulated, to let the
     # recurrent state settle. Ignored by models without state.
     warmup_length: int = 1000
