@@ -325,13 +325,17 @@ The excitation audio includes:
 
 ### Synthetic Dataset Generation & Edge-of-Breakup Sweeps
 
-A programmatic dataset generator creates multi-axis Edge Impulse Data Acquisition JSON files across parameter grids:
+A programmatic dataset generator creates multi-axis Edge Impulse Data Acquisition CBOR (or JSON) files across parameter grids with pre-windowed chunking:
 
 ```bash
-python3 -m core generate-dataset --out-directory ./synth_dataset --num-params 2
+# Generate pre-windowed CBOR chunks matching 500 ms window (default)
+python3 -m core generate-dataset --out-directory ./synth_dataset --num-params 1 --format cbor
+
+# Or generate JSON files
+python3 -m core generate-dataset --out-directory ./synth_dataset --num-params 2 --format json
 ```
 
-The generator produces logarithmic chirps modulated by an exponential/quadratic amplitude curve (`(t / T)^2`), engineered to systematically probe the non-linear **edge-of-breakup** transition in tube amplifier stages across dynamic ranges and frequencies. This methodology is inspired by Oleg Kapitonov's *tubeAmp-Designer*.
+The generator produces logarithmic chirps modulated by an exponential/quadratic amplitude curve (`(t / T)^2`), engineered to systematically probe the non-linear **edge-of-breakup** transition in tube amplifier stages across dynamic ranges and frequencies. This methodology is inspired by Oleg Kapitonov's *tubeAmp-Designer*. Files adhere strictly to the fixed 4-sensor schema (`[input_audio, param_0, param_1, target_audio]`) and are pre-windowed to avoid cloud DSP generation bottlenecks.
 
 ### Audio Fidelity and Edge Impulse Storage Format
 
