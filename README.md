@@ -63,11 +63,13 @@ aida-x-train/
 │   │   └── wavenet.py       # Configurable conditional WaveNet (A1 & A2 topologies)
 │   ├── losses/              # Loss functions (ESR, DC, MSE, MSE_FFT, MRSTFT, PreEmph)
 │   └── export/              # RTNeural .aidax JSON model exporter
-├── ei/                      # Edge Impulse Custom Learning Block integration
-│   ├── train.py             # Container entry point for Edge Impulse Studio
-│   ├── upload.py            # Dataset upload CLI to Edge Impulse Studio
-│   ├── dataset.py           # Multi-track audio dataset packager for EI
-│   └── parameters.json      # Custom block parameter UI schema
+├── ei/                      # Edge Impulse Custom Learning Block & Studio integration
+│   ├── cli.py               # REST API CLI (create-project, prepare, upload, features, train, cancel, evaluate)
+│   ├── train.py             # Custom block training entry point for Edge Impulse Studio
+│   ├── parameters.json      # Custom block parameter UI schema
+│   └── README.md            # Edge Impulse integration documentation
+├── utils/                   # Data conversion and preparation utilities
+│   └── dataset.py           # Pre-windowed CBOR/JSON dataset chunk generator for EI
 ├── grui/                    # Decoupled Gradio Web UI
 │   ├── app.py               # Web interface calling core experiment workflows
 │   └── compose.grui.yaml    # Docker Compose definition for local UI deployment
@@ -94,8 +96,12 @@ python3 -m core validate --experiment runs/my_amp
 # 3. Train model with checkpointing and tensorboard logging
 python3 -m core train --experiment runs/my_amp
 
-# 4. Evaluate performance (raw ESR, SNR in dB, composite loss)
+# 4. Evaluate performance (raw ESR, SNR in dB, composite loss, and sorted per-region breakdown)
 python3 -m core evaluate --experiment runs/my_amp
+
+# Or evaluate against an external audio pair and CSV region file:
+python3 -m core evaluate --experiment runs/my_amp \
+  --input custom_in.wav --target custom_out.wav --csv regions.csv
 
 # 5. Export RTNeural .aidax model with settled initial hidden states
 python3 -m core export --experiment runs/my_amp
@@ -123,10 +129,10 @@ runs/my_amp/
 
 | Phase | Purpose |
 |---|---|
-| `prepare` | Resamples, aligns (blip transient + fine cross-correlation), optionally normalizes (disabled by default, configurable via `"normalization": true` in `model_config`), and splits recordings based on Reaper CSV region markers. |
+| `prepare` | Resamples, aligns (polarity-aware blip transient + proximity-anchored cross-correlation), optionally normalizes (disabled by default, configurable via `"normalization": true` in `model_config`), and splits recordings based on Reaper CSV region markers. |
 | `validate` | Instantiates model and losses, checks parameter counts, and validates RTNeural runtime deployability. |
-| `train` | Executes the training loop with TBPTT, AMP/TF32, AdamW, dynamic LR scheduling, and gradient clipping. |
-| `evaluate` | Evaluates trained checkpoints on any audio split, reporting raw ESR, SNR (dB), and composite losses. |
+| `train` | Executes the training loop with TBPTT, AMP/TF32, AdamW, dynamic LR scheduling (with early stopping patience and min learning rate), and gradient clipping. |
+| `evaluate` | Evaluates trained checkpoints on any audio split or custom external audio/CSV, reporting raw ESR, SNR (dB), composite losses, and a sorted per-region performance breakdown table. |
 | `export` | Burns in recurrent states on 1 s silence and exports RTNeural `.aidax` models. |
 | `edge-impulse` | Formats prepared audio into multi-channel Edge Impulse datasets. |
 | `generate-input` | Generates excitation input audio WAV and Reaper CSV region markers for hardware reamping. |
@@ -248,13 +254,28 @@ A causal feed-forward conditional WaveNet stack using dilated convolutions and s
 Losses can be combined and weighted in configuration:
 
 ```json
-"loss_functions": {
-  "esr": 0.75,
-  "dc": 0.25,
-  "mrstft": 0.1
-},
-"pre_filt": "awlp"
+"training": {
+  "epochs": 400,
+  "learning_rate": 0.005,
+  "min_learning_rate": 1e-06,
+  "early_stopping_patience": 20,
+  "scheduler_patience": 20,
+  "scheduler_factor": 0.5,
+  "batch_size": 16,
+  "segment_ms": 500.0,
+  "segment_length": 24000,
+  "warmup_length": 1000,
+  "tbptt_interval": 2048,
+  "seed": 42
+}
 ```
+
+- **`epochs`**: Maximum training cycles (default: 400).
+- **`early_stopping_patience`**: Automatically stops training if validation loss does not improve for $N$ epochs (default: 20).
+- **`min_learning_rate`**: Floor for learning rate reductions (default: `1e-6`).
+- **`segment_ms` / `segment_length`**: Segment chunk length (derived dynamically from sample rate if `segment_ms` is supplied, e.g. 500 ms = 22,050 samples @ 44.1 kHz, 24,000 samples @ 48 kHz).
+- **`warmup_length`**: Initial recurrent state burn-in samples before loss accumulation begins.
+- **`tbptt_interval`**: Truncated backpropagation interval.
 
 - **`esr`**: Error-to-Signal Ratio, normalized energy error.
 - **`dc`**: DC offset penalty, penalizing low-frequency bias drift.
