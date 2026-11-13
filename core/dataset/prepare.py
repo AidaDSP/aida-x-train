@@ -309,9 +309,8 @@ def _regions_from_csv(
     def add(split: str, start: int, end: int) -> None:
         start, end = int(start * scale), int(end * scale)
         if split == "val+test":
-            middle = (start + end) // 2
-            regions["val"].append((start, middle))
-            regions["test"].append((middle, end))
+            regions["val"].append((start, end))
+            regions["test"].append((start, end))
         else:
             regions[split].append((start, end))
 
