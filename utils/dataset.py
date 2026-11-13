@@ -511,10 +511,10 @@ def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=No
             # speeding up Edge Impulse cloud ingestion and feature generation significantly.
             import cbor2 as _cbor2
 
-            # In CBOR binary mode, limit chunk size to stay safely under 90 MB.
-            # At 4 channels x 4 bytes = 16 bytes per timestep, 90 MB is ~5.6M samples.
-            n_sensors_local = 1 + MAX_EI_PARAMS + 1   # fixed: input + MAX_EI_PARAMS + target
-            max_samples_per_file = (80 * 1024 * 1024) // (5 * n_sensors_local)
+            # In CBOR binary mode, limit chunk size to stay strictly under the 100 MB ingestion limit.
+            # At 4 channels with CBOR float32 array framing (~36 bytes per row),
+            # 2,000,000 samples produces ~70 MB files, well below the 100 MB limit.
+            max_samples_per_file = 2_000_000
             chunk_idx = 0
             for chunk_start in range(0, m, max_samples_per_file):
                 chunk_end = min(chunk_start + max_samples_per_file, m)
