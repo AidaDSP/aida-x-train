@@ -317,50 +317,68 @@ def cmd_upload(args):
     except ImportError:
         _cbor2 = None
 
-    ok = err = 0
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    tasks = []
     label_counter = 0
     for category, subdir in [("training", "training"), ("testing", "testing")]:
         files = sorted(list((ei_dir / subdir).glob("*.cbor")) + list((ei_dir / subdir).glob("*.json")))
         for fpath in files:
-            is_cbor = fpath.suffix == ".cbor"
-            url = f"https://ingestion.edgeimpulse.com/api/{category}/data"
+            tasks.append((category, fpath, str(label_counter)))
+            label_counter += 1
 
-            if is_cbor:
-                if _cbor2 is None:
-                    raise SystemExit("cbor2 package required for uploading .cbor files")
-                with open(fpath, "rb") as f:
-                    payload = _cbor2.load(f)
-                payload["protected"]["iat"] = int(time.time())
-                payload["signature"] = "0" * 64
-                raw_cbor = _cbor2.dumps(payload)
-                sig = _hmac.new(hmac_key.encode(), raw_cbor, hashlib.sha256).hexdigest()
-                payload["signature"] = sig
-                data = _cbor2.dumps(payload)
-                content_type = "application/cbor"
+    def _upload_one(task):
+        category, fpath, label = task
+        is_cbor = fpath.suffix == ".cbor"
+        url = f"https://ingestion.edgeimpulse.com/api/{category}/data"
+
+        if is_cbor:
+            if _cbor2 is None:
+                raise SystemExit("cbor2 package required for uploading .cbor files")
+            with open(fpath, "rb") as f:
+                payload = _cbor2.load(f)
+            payload["protected"]["iat"] = int(time.time())
+            payload["signature"] = "0" * 64
+            raw_cbor = _cbor2.dumps(payload)
+            sig = _hmac.new(hmac_key.encode(), raw_cbor, hashlib.sha256).hexdigest()
+            payload["signature"] = sig
+            data = _cbor2.dumps(payload)
+            content_type = "application/cbor"
+        else:
+            with open(fpath) as f:
+                payload = json.load(f)
+            payload = _sign_payload(payload, hmac_key)
+            data = json.dumps(payload).encode()
+            content_type = "application/json"
+
+        req = urllib.request.Request(
+            url, data=data, method="POST",
+            headers={
+                "x-api-key": _api_key(),
+                "x-file-name": fpath.name,
+                "x-label": label,
+                "Content-Type": content_type,
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return (True, fpath.name, "")
+        except Exception as e:
+            return (False, fpath.name, str(e))
+
+    print(f"Uploading {len(tasks)} files in parallel (10 workers)...")
+    ok = err = 0
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        futures = [ex.submit(_upload_one, t) for t in tasks]
+        for f in as_completed(futures):
+            success, fname, msg = f.result()
+            if success:
+                ok += 1
+                if ok % 25 == 0 or ok == len(tasks):
+                    print(f"  Uploaded {ok}/{len(tasks)}...")
             else:
-                with open(fpath) as f:
-                    payload = json.load(f)
-                payload = _sign_payload(payload, hmac_key)
-                data = json.dumps(payload).encode()
-                content_type = "application/json"
-
-            req = urllib.request.Request(
-                url, data=data, method="POST",
-                headers={
-                    "x-api-key": _api_key(),
-                    "x-file-name": fpath.name,
-                    "x-label": str(label_counter),
-                    "Content-Type": content_type,
-                },
-            )
-            try:
-                with urllib.request.urlopen(req) as r:
-                    print(f"  OK  {fpath.name}")
-                    ok += 1
-                    label_counter += 1
-            except urllib.error.HTTPError as e:
-                print(f"  ERR {fpath.name}: HTTP {e.code} {e.read().decode()}")
                 err += 1
+                print(f"  ERR {fname}: {msg}")
 
     print(f"Upload done: {ok} OK, {err} failed")
     if err:
