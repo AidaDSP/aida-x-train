@@ -281,7 +281,7 @@ def cmd_configure_dsp(args):
 
 
 def cmd_prepare(args):
-    """Generates EI Data Acquisition JSON files from real recordings."""
+    """Generates EI Data Acquisition JSON/CBOR files from real recordings."""
     exp_dir = Path(args.experiment)
     ei_dir  = exp_dir / "ei_dataset"
     exp_dir.mkdir(parents=True, exist_ok=True)
@@ -290,7 +290,13 @@ def cmd_prepare(args):
     from utils.dataset import generate_edge_impulse_dataset
 
     max_dur = getattr(args, "max_duration", None)
-    out = generate_edge_impulse_dataset(args.config, out_dir=str(ei_dir), max_duration_sec=max_dur)
+    dev_name = getattr(args, "device_name", None)
+    out = generate_edge_impulse_dataset(
+        args.config,
+        out_dir=str(ei_dir),
+        max_duration_sec=max_dur,
+        device_name=dev_name,
+    )
     print(f"EI dataset written to {out}")
 
 
@@ -744,8 +750,10 @@ def build_parser():
     cp.add_argument("--name", default=None, help="project name (default: config metadata.name)")
     prep = with_config(with_experiment(sub.add_parser("prepare",       help="generate EI JSON dataset from recordings")))
     prep.add_argument("--max-duration", type=float, default=None, help="cap sample duration in seconds per split (e.g. 30.0)")
+    prep.add_argument("--device-name", default=None, help="device name in EI (default: metadata.based or metadata.name)")
     run_sp = with_config(with_experiment(sub.add_parser("run",             help="full pipeline")))
     run_sp.add_argument("--max-duration", type=float, default=None, help="cap sample duration in seconds per split (e.g. 30.0)")
+    run_sp.add_argument("--device-name", default=None, help="device name in EI (default: metadata.based or metadata.name)")
     with_experiment(sub.add_parser("upload",         help="upload EI JSON files to EI ingestion"))
     sub.add_parser("generate-features",              help="trigger DSP feature generation job")
     with_config(sub.add_parser("train",              help="start EI training job"))

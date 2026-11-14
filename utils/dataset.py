@@ -388,16 +388,19 @@ def generate_config_file(num_params, num_samples, experiment_name, input_path, p
 # Fixed EI sensor layout. Must match ei/train.py and ei/cli.py.
 MAX_EI_PARAMS = 2   # always upload this many param channels; unused ones are zero-filled
 
-def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=None):
-    """Generate an Edge Impulse Data Acquisition JSON dataset from real recordings.
+def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=None, device_name=None):
+    """Generate an Edge Impulse Data Acquisition CBOR dataset from real recordings.
 
     Reads a v2 experiment config, loads each (input, target) recording pair,
-    applies the CSV region split, and writes EI JSON files.
+    applies the CSV region split, and writes EI CBOR files.
+
+    device_name defaults to metadata['based'] or metadata['name'] from the config,
+    or can be explicitly passed (e.g. from --device-name CLI option).
 
     If max_duration_sec is set (e.g. 30.0), each split (train/test) is capped to
     that duration in seconds to keep EI ingestion and feature generation fast.
 
-    Files are named <entry_idx>_<param_label>_<category>_<chunk>.json and placed
+    Files are named <entry_idx>_<param_label>_<category>_<chunk>.cbor and placed
     under <out_dir>/training/ and <out_dir>/testing/.
 
     Returns the output directory path.
@@ -411,6 +414,9 @@ def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=No
 
     if "model_config" not in config:
         raise ValueError(f"{config_path} is not a v2 config (missing model_config)")
+
+    meta = config.get("metadata", {})
+    resolved_device_name = device_name or meta.get("based") or meta.get("name") or "AIDA-X_CAPTURE"
 
     params_cfg   = config.get("params", {})
     n_params     = params_cfg.get("n", 0)
@@ -542,7 +548,7 @@ def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=No
                     "protected": {"ver": "v1", "alg": "HS256", "iat": int(_time.time())},
                     "signature": "0" * 64,
                     "payload": {
-                        "device_name":  "AIDA-X_CAPTURE",
+                        "device_name":  resolved_device_name,
                         "device_type":  "AIDA-X_TRAINER",
                         "interval_ms":  1000.0 / samplerate,
                         "sensors":      sensors,
