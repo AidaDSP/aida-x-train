@@ -433,7 +433,13 @@ def generate_edge_impulse_dataset(config_path, out_dir=None, max_duration_sec=No
 
     # Always write MAX_EI_PARAMS param channels so the EI project axes are fixed.
     # Unused channels are zero-filled; ei/train.py slices them away using n_params.
-    padded_param_names = (list(param_names) + [f"param_{i}" for i in range(MAX_EI_PARAMS)])[:MAX_EI_PARAMS]
+    padded_param_names = list(param_names)
+    pad_idx = 0
+    while len(padded_param_names) < MAX_EI_PARAMS:
+        pname = f"param_{pad_idx}"
+        if pname not in padded_param_names:
+            padded_param_names.append(pname)
+        pad_idx += 1
     sensors = [{"name": "input_audio", "units": "wav"}]
     for name in padded_param_names:
         sensors.append({"name": name, "units": "scalar"})
