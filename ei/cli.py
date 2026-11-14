@@ -571,39 +571,75 @@ def cmd_evaluate(args):
     if not lstm_layers or not dense_layers:
         raise SystemExit("Unsupported model architecture in .aidax (requires LSTM + Dense)")
 
-    lstm_layer = lstm_layers[0]
-    dense_layer = dense_layers[0]
+    num_layers = len(lstm_layers)
+    w0 = np.array(lstm_layers[0]["weights"][0])
+    in_dim = w0.shape[0]
+    hidden_size = w0.shape[1] // 4
 
-    w_ih = np.array(lstm_layer["weights"][0])
-    w_hh = np.array(lstm_layer["weights"][1])
-    bias = np.array(lstm_layer["weights"][2])
-    h_state = np.array(lstm_layer["weights"][3], copy=True) if len(lstm_layer["weights"]) > 3 else np.zeros(w_hh.shape[0])
-    c_state = np.array(lstm_layer["weights"][4], copy=True) if len(lstm_layer["weights"]) > 4 else np.zeros(w_hh.shape[0])
+    try:
+        import torch
+        from core.models.recurrent import SimpleRNN
 
-    d_w = np.array(dense_layer["weights"][0])
-    d_b = np.array(dense_layer["weights"][1])
+        model = SimpleRNN(
+            hidden_size=hidden_size,
+            num_layers=num_layers,
+            unit_type="LSTM",
+            input_size=in_dim,
+            skip=0
+        )
+        state_dict = {}
+        for l_idx, l in enumerate(lstm_layers):
+            w_ih = torch.from_numpy(np.array(l["weights"][0], dtype=np.float32).T)
+            w_hh = torch.from_numpy(np.array(l["weights"][1], dtype=np.float32).T)
+            b_ih = torch.from_numpy(np.array(l["weights"][2], dtype=np.float32))
+            state_dict[f"rec.weight_ih_l{l_idx}"] = w_ih
+            state_dict[f"rec.weight_hh_l{l_idx}"] = w_hh
+            state_dict[f"rec.bias_ih_l{l_idx}"]   = b_ih
+            state_dict[f"rec.bias_hh_l{l_idx}"]   = torch.zeros_like(b_ih)
+        dl = dense_layers[0]
+        state_dict["lin.weight"] = torch.from_numpy(np.array(dl["weights"][0], dtype=np.float32).T)
 
-    hidden_size = len(h_state)
-    out_samples = []
+        model.load_state_dict(state_dict)
+        model.eval()
 
-    def sigmoid(v):
-        return 1.0 / (1.0 + np.exp(-v))
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        model = model.to(device)
 
-    for i in range(len(x_test)):
-        sample_in = x_test[i, :1]
-        gates = np.dot(sample_in, w_ih) + np.dot(h_state, w_hh) + bias
-        H = hidden_size
-        i_gate = sigmoid(gates[0*H : 1*H])
-        f_gate = sigmoid(gates[1*H : 2*H])
-        g_gate = np.tanh(gates[2*H : 3*H])
-        o_gate = sigmoid(gates[3*H : 4*H])
-        c_state = f_gate * c_state + i_gate * g_gate
-        h_state = o_gate * np.tanh(c_state)
-        y_sample = np.dot(h_state, d_w) + d_b
-        out_samples.append(y_sample[0])
+        x_in = x_test[:, :in_dim]
+        x_tensor = torch.from_numpy(x_in.astype(np.float32)).unsqueeze(1).to(device)
+        with torch.no_grad():
+            pred = model(x_tensor).squeeze(1).cpu().numpy().flatten()
+    except Exception:
+        # Fallback to pure numpy sample-by-sample for lightweight CPU environments
+        def sigmoid(v):
+            return 1.0 / (1.0 + np.exp(-np.clip(v, -30.0, 30.0)))
 
-    pred = np.array(out_samples).flatten()
-    target = y_test.flatten()
+        h_states = [np.array(l["weights"][3], copy=True) if len(l["weights"]) > 3 else np.zeros(hidden_size) for l in lstm_layers]
+        c_states = [np.array(l["weights"][4], copy=True) if len(l["weights"]) > 4 else np.zeros(hidden_size) for l in lstm_layers]
+        w_ihs = [np.array(l["weights"][0]) for l in lstm_layers]
+        w_hhs = [np.array(l["weights"][1]) for l in lstm_layers]
+        biases = [np.array(l["weights"][2]) for l in lstm_layers]
+        d_w = np.array(dense_layers[0]["weights"][0])
+        d_b = np.array(dense_layers[0]["weights"][1])
+
+        out_samples = []
+        for i in range(len(x_test)):
+            cur_in = x_test[i, :in_dim]
+            for l_idx in range(num_layers):
+                gates = np.dot(cur_in, w_ihs[l_idx]) + np.dot(h_states[l_idx], w_hhs[l_idx]) + biases[l_idx]
+                H = hidden_size
+                i_gate = sigmoid(gates[0*H : 1*H])
+                f_gate = sigmoid(gates[1*H : 2*H])
+                g_gate = np.tanh(gates[2*H : 3*H])
+                o_gate = sigmoid(gates[3*H : 4*H])
+                c_states[l_idx] = f_gate * c_states[l_idx] + i_gate * g_gate
+                h_states[l_idx] = o_gate * np.tanh(c_states[l_idx])
+                cur_in = h_states[l_idx]
+            y_sample = np.dot(h_states[-1], d_w) + d_b
+            out_samples.append(y_sample[0])
+        pred = np.array(out_samples).flatten()
+
+    target = y_test[:, 0].flatten()
     err = target - pred
     esr = float(np.sum(err**2) / np.sum(target**2))
     snr = -10.0 * math.log10(esr) if esr > 0 else math.inf
