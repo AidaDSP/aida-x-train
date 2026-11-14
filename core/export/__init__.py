@@ -253,8 +253,20 @@ def run(
     if settle_samples < 0:
         settle_samples = config.samplerate
 
+    # Read input_channels from manifest if available (e.g. for conditioned/parametric models)
+    manifest_path = experiment.dataset_dir / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            with open(manifest_path) as mf:
+                mfd = json.load(mf)
+                input_size = int(mfd.get("input_channels", mc.get("input_size", 1)))
+        except Exception:
+            input_size = int(mc.get("input_size", 1))
+    else:
+        input_size = int(mc.get("input_size", 1))
+
     # Build model to run deployability check and to call describe() for WaveNet
-    model = build_model(mc, input_size=int(mc.get("input_size", 1)))
+    model = build_model(mc, input_size=input_size)
     deployable, reasons = deployability(model)
     if not deployable:
         msg = "model is not deployable: " + "; ".join(reasons)
