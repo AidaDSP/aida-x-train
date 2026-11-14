@@ -149,6 +149,11 @@ def phase_export(args: argparse.Namespace) -> int:
     if settle < 0:
         settle = experiment.config.samplerate  # 1 second at the model rate
 
+    if getattr(args, "input_level_dbu", None) is not None:
+        experiment.config.metadata["input_level_dbu"] = float(args.input_level_dbu)
+    if getattr(args, "output_level_dbu", None) is not None:
+        experiment.config.metadata["output_level_dbu"] = float(args.output_level_dbu)
+
     summary = run(
         experiment,
         allow_undeployable=args.allow_undeployable,
@@ -284,6 +289,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=-1,
         help="samples of silence used to settle the recurrent state "
              "(default: 1 second at the model samplerate)",
+    )
+    export.add_argument(
+        "--input-level-dbu",
+        type=float,
+        default=None,
+        help="analog input loudness in dBu corresponding to 0 dBFS input (calibration)",
+    )
+    export.add_argument(
+        "--output-level-dbu",
+        type=float,
+        default=None,
+        help="analog output loudness in dBu corresponding to 0 dBFS output (calibration)",
     )
     export.set_defaults(func=phase_export)
 

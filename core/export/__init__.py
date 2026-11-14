@@ -280,6 +280,10 @@ def run(
     else:
         raise ExportError(f"no export path for architecture {arch!r}")
 
+    # Propagate experiment metadata to top-level model dictionary
+    if config.metadata:
+        model_dict["metadata"] = dict(config.metadata)
+
     model_dict = _to_list(model_dict)
 
     artifact_dir = experiment.artifact_dir
