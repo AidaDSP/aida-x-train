@@ -20,8 +20,6 @@ and output signals, exporting them for real-time execution in
 
 - **SimpleRNN** — Stacked recurrent layers (LSTM or GRU) followed by a linear mixer,
   optionally conditioned on external parameter channels (e.g. Gain, Tone, Volume knobs).
-  Based on the seminal virtual analog modeling research by [Wright, Damskägg & Välimäki (2020)](https://www.mdpi.com/2076-3417/10/3/766)
-  and Alec Wright's [Automated-GuitarAmpModelling](https://github.com/Alec-Wright/Automated-GuitarAmpModelling) repository.
   Trained models export with **settled initial hidden states** computed on silence,
   eliminating startup clicks during preset switching.
 - **WaveNet** — A feed-forward conditional WaveNet with summed skip connections,
