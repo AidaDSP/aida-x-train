@@ -42,3 +42,25 @@ def test_both_schedulers_run_and_resume(tmp_path, sched):
     train.run(exp, resume=False)
     exp.config.training.epochs = 3
     assert train.run(exp, resume=True)["epochs"] == 3
+
+
+def test_nam_recipe_options_train_together(tmp_path):
+    """MSE + MRSTFT, levelled target, context windows, exponential schedule, ESR selection."""
+    pytest.importorskip("auraloss")
+    from core import train
+
+    cfg = dict(TINY_WAVENET, loss_functions={"mse": 1.0, "mrstft": 0.0005})
+    exp = make_experiment(
+        tmp_path,
+        cfg,
+        {
+            "segment_length": 1400,
+            "receptive_field_context": True,
+            "scheduler": "exponential",
+            "scheduler_gamma": 0.993,
+            "validation_metric": "esr",
+        },
+        target_scale=1.5,
+    )
+    summary = train.run(exp, resume=False)
+    assert summary["best_loss"] == summary["best_loss"]
