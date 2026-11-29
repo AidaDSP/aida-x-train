@@ -60,7 +60,7 @@ def test_nam_recipe_options_train_together(tmp_path):
             "scheduler_gamma": 0.993,
             "validation_metric": "esr",
         },
-        target_scale=1.5,
+        linear_gain=1.5,
     )
     summary = train.run(exp, resume=False)
     assert summary["best_loss"] == summary["best_loss"]

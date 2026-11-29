@@ -36,7 +36,7 @@ TINY_LSTM = {
 
 
 def make_experiment(
-    directory, model_config, training=None, scale=1.0, seed=0, target_scale=None
+    directory, model_config, training=None, scale=1.0, seed=0, linear_gain=None
 ):
     """Writes a config and a prepared synthetic dataset; returns the Experiment."""
     from core.experiment import Experiment
@@ -44,8 +44,8 @@ def make_experiment(
     rng = np.random.default_rng(seed)
     pieces = {"train": [3000, 2500], "val": [1500]}
     manifest = {"input_channels": 1, "samplerate": 8000, "pieces": pieces}
-    if target_scale is not None:
-        manifest["target_scale"] = target_scale
+    if linear_gain is not None:
+        manifest["linear_gain"] = linear_gain
     cfg = {
         "version": 2,
         "model_config": model_config,
