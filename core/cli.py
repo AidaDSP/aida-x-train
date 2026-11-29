@@ -38,6 +38,9 @@ OVERRIDES = (
     ("--batch-size", "training.batch_size", int, "segments per batch"),
     ("--segment-length", "training.segment_length", int, "samples per training segment"),
     ("--seed", "training.seed", int, "random seed"),
+    ("--scheduler", "training.scheduler", str, "lr schedule: plateau or exponential"),
+    ("--scheduler-gamma", "training.scheduler_gamma", float, "per-epoch decay of the exponential schedule"),
+    ("--weight-decay", "training.weight_decay", float, "Adam L2 weight decay"),
     ("--precision", "training.precision", str, "mixed precision: off, fp16 or bf16"),
 )
 

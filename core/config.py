@@ -59,6 +59,15 @@ class TrainingConfig:
     scheduler_patience: int = 20
     scheduler_factor: float = 0.5
     min_learning_rate: float = 1.0e-6
+    # "plateau" (default) reduces the rate when validation stalls, as above.
+    # "exponential" multiplies it by `scheduler_gamma` after every epoch
+    # regardless of the validation loss, which is how Neural Amp Modeler
+    # trains its WaveNets (gamma 0.994). It ignores the plateau settings and
+    # has no floor.
+    scheduler: str = "plateau"
+    scheduler_gamma: float = 0.994
+    # L2 penalty handed to Adam. 0 disables it. NAM's WaveNet recipe uses 3.17e-7.
+    weight_decay: float = 0.0
     # Gradient-norm clipping. Recurrent models on audio produce occasional very
     # large gradients; clipping keeps one bad batch from undoing an epoch.
     # 0 disables it.
@@ -91,6 +100,12 @@ class TrainingConfig:
             )
         if not 0.0 < self.scheduler_factor < 1.0:
             raise ConfigError("training.scheduler_factor must be in (0, 1)")
+        if self.scheduler not in ("plateau", "exponential"):
+            raise ConfigError("training.scheduler must be one of: plateau, exponential")
+        if not 0.0 < self.scheduler_gamma <= 1.0:
+            raise ConfigError("training.scheduler_gamma must be in (0, 1]")
+        if self.weight_decay < 0:
+            raise ConfigError("training.weight_decay must be >= 0")
 
 
 @dataclass

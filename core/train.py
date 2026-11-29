@@ -131,6 +131,20 @@ def _forward(model: torch.nn.Module, x: torch.Tensor, recurrent: bool) -> torch.
     return model(x.permute(1, 2, 0)).permute(2, 0, 1)
 
 
+def _build_scheduler(optimizer: torch.optim.Optimizer, training):
+    """Learning-rate schedule selected by `training.scheduler`."""
+    if training.scheduler == "exponential":
+        return torch.optim.lr_scheduler.ExponentialLR(
+            optimizer, gamma=training.scheduler_gamma
+        )
+    return torch.optim.lr_scheduler.ReduceLROnPlateau(
+        optimizer,
+        factor=training.scheduler_factor,
+        patience=training.scheduler_patience,
+        min_lr=training.min_learning_rate,
+    )
+
+
 def _save_checkpoint(path: Path, **state: Any) -> None:
     tmp = path.with_suffix(".tmp")
     torch.save(state, tmp)
@@ -169,13 +183,12 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
     )
 
     criterion = losses.build(config.model, samplerate=config.samplerate).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=training.learning_rate)
-    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer,
-        factor=training.scheduler_factor,
-        patience=training.scheduler_patience,
-        min_lr=training.min_learning_rate,
+    optimizer = torch.optim.Adam(
+        model.parameters(),
+        lr=training.learning_rate,
+        weight_decay=training.weight_decay,
     )
+    scheduler = _build_scheduler(optimizer, training)
     # torch.amp.GradScaler was introduced in 2.1; use cuda.amp path for 2.0.x
     _GradScaler = getattr(torch.amp, "GradScaler", None) or torch.cuda.amp.GradScaler
     scaler = _GradScaler(
@@ -301,7 +314,10 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
             model, criterion, x_val, y_val, training, recurrent, device,
             silence_threshold,
         )
-        scheduler.step(val_loss if math.isfinite(val_loss) else train_loss)
+        if training.scheduler == "plateau":
+            scheduler.step(val_loss if math.isfinite(val_loss) else train_loss)
+        else:
+            scheduler.step()
 
         learning_rate = optimizer.param_groups[0]["lr"]
         tracked = val_loss if math.isfinite(val_loss) else train_loss
