@@ -336,6 +336,14 @@ def run(
     if config.metadata:
         model_dict["metadata"] = dict(config.metadata)
 
+    # Playback trims, in dB, read by AIDA-X and aidadsp-lv2 from the top level
+    # of the file. They exist to balance the loudness of models within a
+    # library; they are not the amplifier's gain, which the network reproduces
+    # by itself. Set them in the config's metadata block.
+    for key in ("in_gain", "out_gain"):
+        if key in config.metadata:
+            model_dict[key] = float(config.metadata[key])
+
     model_dict = _to_list(model_dict)
 
     artifact_dir = experiment.artifact_dir
