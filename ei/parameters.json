@@ -60,13 +60,6 @@
             "param": "n-layers"
         },
         {
-            "name": "Skip connections",
-            "value": "0",
-            "type": "int",
-            "help": "Add input-to-output skip connection (0=off, 1=on).",
-            "param": "skip-connection"
-        },
-        {
             "name": "ESR loss weight",
             "value": "0.75",
             "type": "float",

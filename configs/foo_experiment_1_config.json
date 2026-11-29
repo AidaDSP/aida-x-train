@@ -9,7 +9,6 @@
       "dc": 0.25
     },
     "pre_filt": "A-weighting-lp",
-    "skip_con": 0,
     "samplerate": 48000,
     "normalization": false,
     "inference_device": "MOD AUDIO Dwarf"
