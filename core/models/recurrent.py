@@ -35,7 +35,6 @@ class SimpleRNN(nn.Module):
         hidden_size: int = 12,
         num_layers: int = 1,
         unit_type: str = "LSTM",
-        skip: int = 0,
         out_bias: bool = False,
         dropout: float = 0.0,
         output_size: int = 1,
@@ -51,10 +50,6 @@ class SimpleRNN(nn.Module):
         self.unit_type = unit_type
         self.hidden_size = hidden_size
         self.num_layers = num_layers
-        # Number of input channels passed around the network and added to its
-        # output. This is a host-side operation in the runtime engine.
-        self.skip = int(skip)
-
         self.rec = UNIT_TYPES[unit_type](
             input_size, hidden_size, num_layers, batch_first=False, dropout=dropout
         )
@@ -64,14 +59,8 @@ class SimpleRNN(nn.Module):
         self.hidden: Optional[Any] = None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        residual = x[:, :, : self.skip] if self.skip else None
-
         y, self.hidden = self.rec(x, self.hidden)
-        y = self.lin(self.dropout(y))
-
-        if residual is not None:
-            y = y + residual
-        return y
+        return self.lin(self.dropout(y))
 
     def detach_hidden(self) -> None:
         """Cuts the autograd graph between truncated BPTT segments."""
@@ -112,12 +101,20 @@ class SimpleRNN(nn.Module):
 
 @register("SimpleRNN")
 def _build(config: Dict[str, Any], input_size: int = 1) -> SimpleRNN:
+    # Input-to-output skip connections used to be supported. They add the raw
+    # input to the output, which turns the model into amp + dry signal and
+    # comb-filters unless carefully calibrated, so they were removed.
+    for key in ("skip", "skip_con"):
+        if config.get(key):
+            raise ModelError(
+                f"'{key}' is no longer supported: input skip connections have been "
+                "removed from the trainer; remove it from the config"
+            )
     return SimpleRNN(
         input_size=input_size,
         hidden_size=int(config.get("hidden_size", 12)),
         num_layers=int(config.get("num_layers", 1)),
         unit_type=str(config.get("unit_type", "LSTM")),
-        skip=int(config.get("skip_con", 0)),
         out_bias=bool(config.get("out_bias", False)),
         dropout=float(config.get("dropout", 0.0)),
         output_size=int(config.get("output_size", 1)),

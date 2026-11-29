@@ -116,7 +116,6 @@ def entry_to_config(
     entry: Dict[str, Any],
     type_spec: Optional[str] = None,
     architecture: Optional[Dict[str, Any]] = None,
-    skip: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Converts one registry entry into an experiment config.
 
@@ -173,8 +172,10 @@ def entry_to_config(
     else:
         spec = type_spec or (entry.get("types_list") or ["LSTM-16-1"])[0]
         model = {"model": entry["networktype"], **parse_type(spec)}
-        skip_list = entry.get("skip") or [0]
-        model["skip"] = int(skip_list[0] if skip is None else skip)
+        if any(entry.get("skip") or [0]):
+            raise ValueError(
+                "input skip connections are no longer supported (entry has skip != 0)"
+            )
 
     # Half the registry omits these; the original pipeline simply refused to
     # run those entries. Defaulting is friendlier and matches what the

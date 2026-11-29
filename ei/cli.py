@@ -231,7 +231,6 @@ def _config_to_custom_params(cfg: Dict) -> Dict[str, str]:
         "model-type":      str(mc.get("unit_type", "LSTM")),
         "hidden-size":     str(mc.get("hidden_size", 16)),
         "n-layers":        str(mc.get("num_layers", 1)),
-        "skip-connection": "1" if mc.get("skip") else "0",
         "esr-weight":      str(mc.get("loss_functions", {}).get("esr", 0.75)),
         "dc-weight":       str(mc.get("loss_functions", {}).get("dc", 0.25)),
         "pre-filt":        str(mc.get("pre_filt", "awlp")),
@@ -585,7 +584,6 @@ def cmd_evaluate(args):
             num_layers=num_layers,
             unit_type="LSTM",
             input_size=in_dim,
-            skip=0
         )
         state_dict = {}
         for l_idx, l in enumerate(lstm_layers):

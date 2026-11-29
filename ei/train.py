@@ -67,6 +67,8 @@ def parse_args():
     p.add_argument("--model-type",      default="LSTM")
     p.add_argument("--hidden-size",     type=int,   default=16)
     p.add_argument("--n-layers",        type=int,   default=1)
+    # Removed feature. Still parsed so a block that still sends it does not fail,
+    # but 1 is refused in main().
     p.add_argument("--skip-connection", type=int,   default=0)
     p.add_argument("--esr-weight",      type=float, default=0.75)
     p.add_argument("--dc-weight",       type=float, default=0.25)
@@ -148,7 +150,6 @@ def build_config(args, n_params: int, exp_dir: str) -> str:
             "unit_type": args.model_type,
             "hidden_size": args.hidden_size,
             "num_layers": args.n_layers,
-            "skip": args.skip_connection == 1,
             "samplerate": args.samplerate,
             "normalization": args.normalization == 1,
             "loss_functions": {"esr": args.esr_weight, "dc": args.dc_weight},
@@ -177,6 +178,9 @@ def build_config(args, n_params: int, exp_dir: str) -> str:
 def main():
     args = parse_args()
     n_params = args.n_params
+    if args.skip_connection:
+        print("ERROR: skip connections are no longer supported; set 'Skip connections' to 0")
+        return 2
 
     print(f"AIDA-X EI block: model={args.model_type}-{args.hidden_size}-{args.n_layers} "
           f"epochs={args.epochs} lr={args.learning_rate} sr={args.samplerate} "

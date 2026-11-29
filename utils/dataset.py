@@ -327,7 +327,7 @@ def generate_config_file(num_params, num_samples, experiment_name, input_path, p
         input_path (str): Path to the input audio file.
         params_labels_samples_values (dict): Dictionary where keys are parameter labels and values are lists of sample values for each parameter.
         metadata_dict (dict): Dictionary containing metadata information (version, date, loudness, gain, name, modeled_by, gear_type, gear_make, gear_model, tone_type, samplerate, dataset, license).
-        model_config (dict): Dictionary containing model configuration (model, hidden_size, num_layers, unit_type, loss_functions, pre_filt, skip_con, csv_path, samplerate, normalization, inference_device).
+        model_config (dict): Dictionary containing model configuration (model, hidden_size, num_layers, unit_type, loss_functions, pre_filt, csv_path, samplerate, normalization, inference_device).
 
     Returns:
         str: JSON string representation of the complete configuration object with model parameters, datasets, metadata, and normalization settings.
@@ -367,7 +367,6 @@ def generate_config_file(num_params, num_samples, experiment_name, input_path, p
             "unit_type": model_config.get("unit_type", "LSTM"),
             "loss_functions": model_config.get("loss_functions", {}),
             "pre_filt": model_config.get("pre_filt", "A-weighting-lp"),
-            "skip_con": model_config.get("skip_con", 0),
             "samplerate": model_config.get("samplerate", 48000),
             "normalization": model_config.get("normalization", True),
             "inference_device": model_config.get("inference_device", "MOD AUDIO Dwarf")

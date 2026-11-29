@@ -127,7 +127,6 @@ def _export_simple_rnn(
     unit_type  = str(mc.get("unit_type", "LSTM")).upper()
     hidden_size = int(mc.get("hidden_size", 12))
     num_layers  = int(mc.get("num_layers", 1))
-    skip        = int(mc.get("skip_con", 0))
     input_size  = int(mc.get("input_size", 1))
 
     layers: List[Dict] = []
@@ -151,8 +150,6 @@ def _export_simple_rnn(
     })
 
     model_dict: Dict[str, Any] = {"in_shape": [None, None, input_size], "layers": layers}
-    if skip > 0:
-        model_dict["in_skip"] = skip
 
     # Append settled hidden state to each recurrent layer.
     # RTNeural stores state after the bias: weights[3]=h, weights[4]=c (LSTM)
@@ -260,11 +257,6 @@ def _undo_target_scale(
     if arch == "wavenet":
         state["head_scale"] = state["head_scale"] * inverse
     elif arch == "simplernn":
-        if int(mc.get("skip_con", mc.get("skip", 0)) or 0) > 0:
-            raise ExportError(
-                "target_rms_dbfs cannot be combined with an input skip connection: "
-                "the skipped input is not scaled, so the output level cannot be restored"
-            )
         state["lin.weight"] = state["lin.weight"] * inverse
         if "lin.bias" in state:
             state["lin.bias"] = state["lin.bias"] * inverse
