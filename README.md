@@ -287,6 +287,23 @@ Losses can be combined and weighted in configuration:
   - `hp`: High-pass filtering.
   - `none`: Flat frequency weighting.
 
+### Training WaveNets with the Neural Amp Modeler recipe
+
+`configs/real/plexi_wavenet_nam_recipe.json` reproduces, mathematically, how Neural Amp Modeler trains its WaveNets. Each option can also be used on its own.
+
+| Option | Where | NAM equivalent |
+|---|---|---|
+| `"loss_functions": {"mse": 1.0, "mrstft": 0.0005}`, `"pre_filt": "none"` | `model_config` | `mse_weight` 1.0 + `mrstft_weight` 0.0005. NAM trains on **MSE**, not ESR; ESR is only its validation figure |
+| `"target_rms_dbfs": -18.0` | `model_config` | Training targets levelled to -18 dBFS RMS. MSE and MRSTFT are not scale invariant, so this keeps their gradients comparable across captures. The data on disk are untouched; training scales the targets in memory and `export` divides the factor out of the output stage (`head_scale` for WaveNet, the dense layer for recurrent models), so the exported model keeps the amplifier's real gain. Not combinable with an input skip connection |
+| `"receptive_field_context": true` | `training` | `nx`: every window is preceded by `receptive_field` samples of real audio from the same take, masked out of the loss. `segment_length` then counts only scored samples (NAM's `ny`, 8192) |
+| `"scheduler": "exponential"`, `"scheduler_gamma": 0.993` | `training` | `ExponentialLR` per epoch (0.993 standard WaveNet, 0.994 packed) |
+| `"weight_decay": 3.17e-7` | `training` | Adam weight decay used by the packed recipe |
+| `"validation_metric": "esr"` | `training` | NAM selects checkpoints by plain ESR of the raw signals |
+
+Playback trims: `"in_gain"` / `"out_gain"` (dB) in the config `metadata` block are written to the top level of the `.aidax`, where AIDA-X and aidadsp-lv2 read them. They balance loudness inside a model library and are independent of the target levelling above.
+
+Not covered: NAM's "packed/slimmable" training of several widths in one container. Edge Impulse blocks do not yet expose these options.
+
 ---
 
 ## Edge Impulse Custom Learning Block
