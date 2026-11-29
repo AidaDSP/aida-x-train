@@ -162,6 +162,11 @@ automatically from the v2 config by `ei/cli.py:_config_to_custom_params`:
 | `tbptt-interval` | `training.tbptt_interval` |
 | `n-params` | `params.n` |
 
+Not a hyperparameter: the block levels the training targets to -18 dBFS RMS
+(`linear_gain` in the dataset manifest) and divides that gain back out of the
+exported model's output stage, exactly like the local pipeline. The image must
+be rebuilt for the exported models to carry this compensation.
+
 ---
 
 ## Docker image
