@@ -341,6 +341,16 @@ def _regions_from_csv(
     return regions
 
 
+def _target_scale(train_targets: List[np.ndarray], level_dbfs: float) -> float:
+    """Gain that brings the training targets to `level_dbfs` RMS."""
+    count = sum(t.size for t in train_targets)
+    energy = sum(float(np.sum(t.astype(np.float64) ** 2)) for t in train_targets)
+    if count == 0 or energy == 0.0:
+        raise PrepareError("the training target is silent; cannot set its level")
+    rms = float(np.sqrt(energy / count))
+    return float(10.0 ** (level_dbfs / 20.0) / rms)
+
+
 def _slice_regions(
     signal: np.ndarray, regions: List[Tuple[int, int]]
 ) -> np.ndarray:
@@ -430,8 +440,27 @@ def run(experiment, force: bool = False) -> Dict[str, Any]:
                 targets[split].append(y[:, None])
                 pieces[split].append(int(x.size))
 
+    # Level the training target is brought to while training, as Neural Amp
+    # Modeler does (it uses -18 dBFS RMS). Spectral losses such as MRSTFT are
+    # not scale invariant, so without this the balance between them and the
+    # ESR term depends on how hot each capture happened to be recorded. The
+    # data on disk stay untouched: training applies `target_scale` in memory
+    # and export divides it back out of the output layer, so the exported
+    # model keeps the amplifier's real gain.
+    target_scale = 1.0
+    target_level = config.model.get("target_rms_dbfs")
+    if target_level is not None:
+        target_scale = _target_scale(targets["train"], float(target_level))
+        LOGGER.info(
+            "  training target scaled by %.4f (%+.2f dB) to %.1f dBFS RMS",
+            target_scale,
+            20.0 * np.log10(target_scale),
+            float(target_level),
+        )
+
     summary: Dict[str, Any] = {
         "samplerate": samplerate,
+        "target_scale": target_scale,
         "input_channels": 1 + len(param_names),
         "param_names": param_names,
         "aligned": do_align,

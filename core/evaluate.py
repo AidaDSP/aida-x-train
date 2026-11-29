@@ -174,6 +174,13 @@ def run(
 
     predicted = _render(model, x, recurrent)
 
+    # The model was trained against targets levelled to model_config.target_rms_dbfs;
+    # its output has to be brought back to the recording's own level before it is
+    # compared with the data, which is what the exported file does.
+    target_scale = float(manifest.get("target_scale", 1.0))
+    if target_scale != 1.0:
+        predicted = predicted / target_scale
+
     raw_esr = esr(predicted, y)
     raw_dc = dc_error(predicted, y)
 

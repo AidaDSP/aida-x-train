@@ -233,9 +233,46 @@ def _export_wavenet(
     # head_scale is a learnable scalar, appended last
     head_scale = float(state["head_scale"].cpu())
     all_weights.append(np.array([head_scale]))
+    # describe() read the freshly built model; report the trained value.
+    desc["head_scale"] = head_scale
 
     desc["weights"] = np.concatenate(all_weights).tolist()
     return desc
+
+
+# ---------------------------------------------------------------------------
+# Target level compensation
+
+def _undo_target_scale(
+    state: Dict[str, torch.Tensor], arch: str, mc: Dict[str, Any], scale: float
+) -> Dict[str, torch.Tensor]:
+    """Divides the training target gain out of the model's final linear stage.
+
+    The network was trained to reproduce the recording multiplied by `scale`.
+    Its last operation is linear (the WaveNet head scale, the dense layer of a
+    recurrent model), so dividing that stage by `scale` makes the exported
+    model reproduce the recording at its true level, with nothing added to the
+    runtime.
+    """
+    state = dict(state)
+    inverse = 1.0 / scale
+
+    if arch == "wavenet":
+        state["head_scale"] = state["head_scale"] * inverse
+    elif arch == "simplernn":
+        if int(mc.get("skip_con", mc.get("skip", 0)) or 0) > 0:
+            raise ExportError(
+                "target_rms_dbfs cannot be combined with an input skip connection: "
+                "the skipped input is not scaled, so the output level cannot be restored"
+            )
+        state["lin.weight"] = state["lin.weight"] * inverse
+        if "lin.bias" in state:
+            state["lin.bias"] = state["lin.bias"] * inverse
+    else:
+        raise ExportError(f"no level compensation for architecture {arch!r}")
+
+    LOGGER.info("Output stage divided by %.4f to undo the training target level", scale)
+    return state
 
 
 # ---------------------------------------------------------------------------
@@ -255,15 +292,14 @@ def run(
 
     # Read input_channels from manifest if available (e.g. for conditioned/parametric models)
     manifest_path = experiment.dataset_dir / "manifest.json"
+    manifest: Dict[str, Any] = {}
     if manifest_path.is_file():
         try:
             with open(manifest_path) as mf:
-                mfd = json.load(mf)
-                input_size = int(mfd.get("input_channels", mc.get("input_size", 1)))
+                manifest = json.load(mf)
         except Exception:
-            input_size = int(mc.get("input_size", 1))
-    else:
-        input_size = int(mc.get("input_size", 1))
+            manifest = {}
+    input_size = int(manifest.get("input_channels", mc.get("input_size", 1)))
 
     # Build model to run deployability check and to call describe() for WaveNet
     model = build_model(mc, input_size=input_size)
@@ -284,6 +320,10 @@ def run(
     state = ckpt["model"]
 
     arch = str(mc.get("model") or mc.get("architecture") or "").lower()
+
+    target_scale = float(manifest.get("target_scale", 1.0))
+    if target_scale != 1.0:
+        state = _undo_target_scale(state, arch, mc, target_scale)
 
     if arch == "simplernn":
         model_dict = _export_simple_rnn(state, mc, model, settle_samples)
