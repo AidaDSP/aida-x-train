@@ -116,3 +116,30 @@ def test_context_prefix_is_masked_from_loss():
     without = _validate(Echo(), Mse(), x, x.clone(), cfg, False, "cpu", 0.0, 0)
     assert with_mask == pytest.approx(0.0, abs=1e-12)
     assert without > 1.0
+
+
+def test_validation_metric_esr_is_plain_error_to_signal_ratio():
+    torch = pytest.importorskip("torch")
+    from core.train import _validate
+
+    class Gain(torch.nn.Module):
+        receptive_field = 0
+
+        def forward(self, x):
+            return 0.5 * x
+
+    class Boom:
+        def compute(self, out, tgt):
+            return (torch.tensor(123.0), {})
+
+    x = torch.randn(32, 3, 1)
+    cfg = TrainingConfig(batch_size=3, validation_metric="esr")
+    # prediction = 0.5 * x against target x: ESR = 0.25 whatever the criterion says.
+    assert _validate(Gain(), Boom(), x, x.clone(), cfg, False, "cpu", 0.0, 0) == pytest.approx(0.25, rel=1e-5)
+    cfg.validation_metric = "loss"
+    assert _validate(Gain(), Boom(), x, x.clone(), cfg, False, "cpu", 0.0, 0) == pytest.approx(123.0)
+
+
+def test_invalid_validation_metric_rejected():
+    with pytest.raises(ConfigError):
+        TrainingConfig(validation_metric="mse").validate()
