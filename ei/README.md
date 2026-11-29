@@ -151,7 +151,6 @@ automatically from the v2 config by `ei/cli.py:_config_to_custom_params`:
 | `model-type` | `model_config.unit_type` |
 | `hidden-size` | `model_config.hidden_size` |
 | `n-layers` | `model_config.num_layers` |
-| `skip-connection` | `model_config.skip` |
 | `esr-weight` | `model_config.loss_functions.esr` |
 | `dc-weight` | `model_config.loss_functions.dc` |
 | `pre-filt` | `model_config.pre_filt` |

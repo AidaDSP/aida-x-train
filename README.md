@@ -152,7 +152,6 @@ Experiments are specified via a single versioned JSON configuration:
     "unit_type": "LSTM",
     "hidden_size": 16,
     "num_layers": 1,
-    "skip_con": 1,
     "loss_functions": { "esr": 0.75, "dc": 0.25 },
     "pre_filt": "awlp",
     "samplerate": 48000,
@@ -203,12 +202,11 @@ Recurrent models are implemented via standard PyTorch `nn.LSTM` / `nn.GRU` primi
   "unit_type": "LSTM",
   "hidden_size": 16,
   "num_layers": 1,
-  "skip_con": 1,
   "out_bias": false
 }
 ```
 
-- `skip_con`: Direct input feed-through. In audio plugins, this is handled as a host-side summation around the network.
+- Input-to-output skip connections are not supported (removed): summing the dry input into the output comb-filters unless carefully calibrated.
 - **Settled hidden state**: Recurrent models do not start from a zero vector in steady-state silence. During `export`, the network is run over 48,000 samples (1 s at 48 kHz) of silence. The resulting vectors ($h, c$) are embedded directly as trailing entries in the `.aidax` weight lists (`weights[3]` and `weights[4]`). When loaded by RTNeural, `reset()` restores this steady state immediately, preventing initialization clicks.
 
 ### WaveNet
@@ -294,7 +292,7 @@ Losses can be combined and weighted in configuration:
 | Option | Where | NAM equivalent |
 |---|---|---|
 | `"loss_functions": {"mse": 1.0, "mrstft": 0.0005}`, `"pre_filt": "none"` | `model_config` | `mse_weight` 1.0 + `mrstft_weight` 0.0005. NAM trains on **MSE**, not ESR; ESR is only its validation figure |
-| `"target_rms_dbfs": -18.0` | `model_config` | Training targets levelled to -18 dBFS RMS. MSE and MRSTFT are not scale invariant, so this keeps their gradients comparable across captures. The data on disk are untouched; training scales the targets in memory and `export` divides the factor out of the output stage (`head_scale` for WaveNet, the dense layer for recurrent models), so the exported model keeps the amplifier's real gain. Not combinable with an input skip connection |
+| `"target_rms_dbfs": -18.0` | `model_config` | Training targets levelled to -18 dBFS RMS. MSE and MRSTFT are not scale invariant, so this keeps their gradients comparable across captures. The data on disk are untouched; training scales the targets in memory and `export` divides the factor out of the output stage (`head_scale` for WaveNet, the dense layer for recurrent models), so the exported model keeps the amplifier's real gain. |
 | `"receptive_field_context": true` | `training` | `nx`: every window is preceded by `receptive_field` samples of real audio from the same take, masked out of the loss. `segment_length` then counts only scored samples (NAM's `ny`, 8192) |
 | `"scheduler": "exponential"`, `"scheduler_gamma": 0.993` | `training` | `ExponentialLR` per epoch (0.993 standard WaveNet, 0.994 packed) |
 | `"weight_decay": 3.17e-7` | `training` | Adam weight decay used by the packed recipe |
