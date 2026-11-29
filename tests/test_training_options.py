@@ -48,3 +48,71 @@ def test_plateau_scheduler_holds_rate_while_improving():
     for loss in (1.0, 0.9, 0.8, 0.7):
         sched.step(loss)
     assert opt.param_groups[0]["lr"] == pytest.approx(t.learning_rate)
+
+
+def _ramp(n):
+    torch = pytest.importorskip("torch")
+    return torch.arange(n, dtype=torch.float32).reshape(n, 1)
+
+
+def test_segment_without_context_matches_previous_behaviour():
+    from core.train import _segment
+
+    x = _ramp(100)
+    xs, ys = _segment(x, x.clone(), 10, [60, 40])
+    assert xs.shape == (10, 10, 1)
+    assert xs[:, 0, 0].tolist() == list(range(10))
+    assert xs[:, 6, 0].tolist() == list(range(60, 70))
+
+
+def test_segment_context_is_real_audio_from_same_piece():
+    from core.train import _segment
+
+    x = _ramp(100)
+    # pieces [0,60) and [60,100); window = 10 + 4 of context, stride 10.
+    xs, ys = _segment(x, x.clone(), 10, [60, 40], context=4)
+    # piece 0: (60-4)//10 = 5 windows, piece 1: (40-4)//10 = 3 windows
+    assert xs.shape == (14, 8, 1)
+    assert xs[:, 0, 0].tolist() == list(range(0, 14))
+    assert xs[:, 1, 0].tolist() == list(range(10, 24))
+    # First window of the second piece must start inside that piece.
+    assert xs[0, 5, 0].item() == 60
+    # No window crosses the join at sample 60.
+    for i in range(xs.shape[1]):
+        col = xs[:, i, 0]
+        assert not (col.min() < 60 <= col.max())
+
+
+def test_segment_drops_pieces_shorter_than_window():
+    from core.train import _segment
+
+    x = _ramp(50)
+    xs, _ = _segment(x, x.clone(), 10, [10, 40], context=4)
+    assert xs.shape[1] == 3  # the 10-sample piece cannot supply 10 + 4
+
+
+def test_context_prefix_is_masked_from_loss():
+    torch = pytest.importorskip("torch")
+    from core.train import _validate
+    from core.config import TrainingConfig
+
+    class Echo(torch.nn.Module):
+        """Feed-forward stand-in whose first `context` outputs are garbage."""
+
+        receptive_field = 3
+
+        def forward(self, x):  # (batch, channels, seq)
+            out = x.clone()
+            out[..., :3] = 1.0e3
+            return out
+
+    class Mse:
+        def compute(self, out, tgt):
+            return (torch.mean((out - tgt) ** 2), {})
+
+    x = torch.randn(13, 2, 1)
+    cfg = TrainingConfig(batch_size=2)
+    with_mask = _validate(Echo(), Mse(), x, x.clone(), cfg, False, "cpu", 0.0, 3)
+    without = _validate(Echo(), Mse(), x, x.clone(), cfg, False, "cpu", 0.0, 0)
+    assert with_mask == pytest.approx(0.0, abs=1e-12)
+    assert without > 1.0
