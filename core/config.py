@@ -49,14 +49,16 @@ class TrainingConfig:
     # Samples processed before the loss starts being accumulated, to let the
     # recurrent state settle. Ignored by models without state.
     warmup_length: int = 1000
-    # Feed-forward models only. When true every training window is preceded by
-    # `receptive_field` samples of real audio from the same take, and the loss
-    # ignores that prefix, so the model never trains on the artificial
-    # transient its left zero padding would create. This is what Neural Amp
-    # Modeler does (its `nx`). `segment_length` then counts only the samples
-    # that contribute to the loss, as NAM's `ny` does. Recurrent models keep
-    # using `warmup_length`.
-    receptive_field_context: bool = False
+    # When true every training window is preceded by real audio from the same
+    # take, and the loss ignores that prefix: `receptive_field` samples for
+    # feed-forward models (so they never train on the transient their left zero
+    # padding creates; Neural Amp Modeler's `nx`), `warmup_length` samples for
+    # recurrent ones (which settle their hidden state on genuine preceding
+    # audio instead of discarding the first `warmup_length` samples of each
+    # window). `segment_length` then counts only the samples that are scored
+    # (NAM's `ny`), so no training audio is wasted. Windows never cross a
+    # piece join, and a piece too short for prefix plus segment is dropped.
+    context_windows: bool = False
     # Truncated backpropagation through time: update every N samples.
     tbptt_interval: int = 2048
     seed: int = 42

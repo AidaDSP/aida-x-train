@@ -214,18 +214,12 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
     if x_train is None:
         raise RuntimeError("no training data; run the prepare phase first")
 
-    # Samples at the front of every window that are context only. Zero for
-    # recurrent models, which settle their state with `warmup_length` instead.
-    context = (
-        int(model.receptive_field)
-        if training.receptive_field_context and not recurrent
-        else 0
-    )
-    if training.receptive_field_context and recurrent:
-        LOGGER.warning(
-            "training.receptive_field_context is ignored for recurrent models; "
-            "they use training.warmup_length"
-        )
+    # Samples at the front of every window that are real preceding audio used
+    # only to prime the model and never scored: the receptive field for
+    # feed-forward models, the settling period for recurrent ones.
+    context = 0
+    if training.context_windows:
+        context = training.warmup_length if recurrent else int(model.receptive_field)
 
     # Targets are trained at a levelled amplitude (see prepare, model_config.
     # target_rms_dbfs); export divides the same gain out of the output stage.
@@ -246,7 +240,7 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
         )
     if context:
         LOGGER.info(
-            "Receptive-field context: %d real samples ahead of each %d-sample segment",
+            "Context windows: %d real samples ahead of each %d-sample segment",
             context,
             training.segment_length,
         )
@@ -276,6 +270,16 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
         if start_epoch >= training.epochs:
             LOGGER.info("Already trained for %d epochs; nothing to do", training.epochs)
             return {"epochs": start_epoch, "best_loss": best_loss, "resumed": True}
+
+    if recurrent and "mrstft" in {
+        str(k).lower() for k in (config.model.get("loss_functions") or {})
+    } and training.tbptt_interval < 8192:
+        LOGGER.warning(
+            "the mrstft loss is computed on each %d-sample truncated-BPTT chunk, which "
+            "is shorter than its largest FFT window; set training.tbptt_interval to "
+            "segment_length (Neural Amp Modeler does not truncate) for a meaningful spectral loss",
+            training.tbptt_interval,
+        )
 
     # Leading samples of each window that are run but not scored: the settling
     # period for recurrent models, the context prefix for feed-forward ones.
