@@ -460,7 +460,12 @@ def _validate(
         if float(torch.mean(expected**2)) < silence_threshold:
             continue
 
-        total += float(criterion.compute(predicted, expected)[0])
+        if training.validation_metric == "esr":
+            total += float(
+                torch.sum((expected - predicted) ** 2) / torch.sum(expected**2)
+            )
+        else:
+            total += float(criterion.compute(predicted, expected)[0])
         batches += 1
 
     model.train()

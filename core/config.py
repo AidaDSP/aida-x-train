@@ -60,6 +60,12 @@ class TrainingConfig:
     # Truncated backpropagation through time: update every N samples.
     tbptt_interval: int = 2048
     seed: int = 42
+    # What the validation pass reports, and so what picks the best checkpoint
+    # and drives early stopping and the plateau schedule. "loss" is the
+    # configured training loss (pre-emphasis included); "esr" is the plain
+    # error-to-signal ratio of the raw signals, which is how Neural Amp
+    # Modeler selects its checkpoints.
+    validation_metric: str = "loss"
     # Learning-rate schedule. The rate is halved once the validation loss has
     # stopped improving for `scheduler_patience` epochs, but never taken below
     # `min_learning_rate`: without a floor a noisy validation signal halves the
@@ -108,6 +114,8 @@ class TrainingConfig:
             )
         if not 0.0 < self.scheduler_factor < 1.0:
             raise ConfigError("training.scheduler_factor must be in (0, 1)")
+        if self.validation_metric not in ("loss", "esr"):
+            raise ConfigError("training.validation_metric must be one of: loss, esr")
         if self.scheduler not in ("plateau", "exponential"):
             raise ConfigError("training.scheduler must be one of: plateau, exponential")
         if not 0.0 < self.scheduler_gamma <= 1.0:
