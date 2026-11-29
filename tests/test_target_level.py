@@ -50,11 +50,13 @@ def test_undo_target_scale_divides_output_exactly(cfg):
     assert torch.allclose(after, before / 4.0, atol=1e-6)
 
 
-def test_rnn_with_skip_connection_is_rejected():
-    from core.export import ExportError, _undo_target_scale
+def test_rnn_skip_connection_is_rejected():
+    from core import models
 
-    with pytest.raises(ExportError):
-        _undo_target_scale({"lin.weight": torch.ones(1, 1)}, "simplernn", {"skip": 1}, 2.0)
+    for key in ("skip", "skip_con"):
+        with pytest.raises(Exception, match="no longer supported"):
+            models.build(dict(TINY_LSTM, **{key: 1}), input_size=1)
+    models.build(dict(TINY_LSTM, skip=0), input_size=1)  # legacy zero is tolerated
 
 
 def test_trained_wavenet_exports_true_level(tmp_path):

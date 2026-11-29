@@ -29,7 +29,6 @@ TINY_LSTM = {
     "unit_type": "LSTM",
     "hidden_size": 4,
     "num_layers": 1,
-    "skip": 0,
     "samplerate": 8000,
     "loss_functions": {"esr": 1.0},
     "pre_filt": "none",
