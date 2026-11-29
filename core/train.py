@@ -63,8 +63,17 @@ def _load_split(dataset_dir: Path, split: str, device: torch.device):
     return x, y
 
 
-def _segment(x: torch.Tensor, y: torch.Tensor, length: int, pieces=None):
+def _segment(
+    x: torch.Tensor, y: torch.Tensor, length: int, pieces=None, context: int = 0
+):
     """Chops a recording into equal segments: (seq_len, batch, channels).
+
+    With `context` > 0 each segment is `context` samples longer: the extra
+    samples come first and are real audio from the same piece, so a
+    feed-forward model sees genuine history for the first sample that counts.
+    Consecutive segments still advance by `length`, so the context overlaps the
+    end of the previous one. The first `context` samples of a piece can only
+    ever serve as context. The caller masks the prefix out of the loss.
 
     `pieces` gives the lengths of the contiguous stretches of audio that were
     concatenated to build the split. Segments are cut inside a piece and never
@@ -82,20 +91,23 @@ def _segment(x: torch.Tensor, y: torch.Tensor, length: int, pieces=None):
 
     xs, ys, dropped = [], [], 0
     offset = 0
+    window = length + context
     for size in pieces:
-        count = size // length
+        count = (size - context) // length if size >= window else 0
         if count == 0:
             dropped += size
         else:
-            end = offset + count * length
-            xs.append(x[offset:end].reshape(count, length, -1))
-            ys.append(y[offset:end].reshape(count, length, -1))
+            starts = offset + torch.arange(count, device=x.device) * length
+            index = starts[:, None] + torch.arange(window, device=x.device)[None, :]
+            xs.append(x[index])
+            ys.append(y[index])
         offset += size
 
     if not xs:
         raise ValueError(
-            f"no piece of the split is as long as one segment ({length} samples); "
-            "reduce training.segment_length"
+            f"no piece of the split is as long as one segment ({length} samples"
+            + (f" plus {context} of context" if context else "")
+            + "); reduce training.segment_length"
         )
     if dropped:
         LOGGER.warning(
@@ -202,13 +214,32 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
     if x_train is None:
         raise RuntimeError("no training data; run the prepare phase first")
 
+    # Samples at the front of every window that are context only. Zero for
+    # recurrent models, which settle their state with `warmup_length` instead.
+    context = (
+        int(model.receptive_field)
+        if training.receptive_field_context and not recurrent
+        else 0
+    )
+    if training.receptive_field_context and recurrent:
+        LOGGER.warning(
+            "training.receptive_field_context is ignored for recurrent models; "
+            "they use training.warmup_length"
+        )
+
     pieces = manifest.get("pieces", {})
     x_train, y_train = _segment(
-        x_train, y_train, training.segment_length, pieces.get("train")
+        x_train, y_train, training.segment_length, pieces.get("train"), context
     )
     if x_val is not None:
         x_val, y_val = _segment(
-            x_val, y_val, training.segment_length, pieces.get("val")
+            x_val, y_val, training.segment_length, pieces.get("val"), context
+        )
+    if context:
+        LOGGER.info(
+            "Receptive-field context: %d real samples ahead of each %d-sample segment",
+            context,
+            training.segment_length,
         )
 
     LOGGER.info(
@@ -237,8 +268,10 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
             LOGGER.info("Already trained for %d epochs; nothing to do", training.epochs)
             return {"epochs": start_epoch, "best_loss": best_loss, "resumed": True}
 
-    warmup = training.warmup_length if recurrent else 0
-    interval = training.tbptt_interval if recurrent else training.segment_length
+    # Leading samples of each window that are run but not scored: the settling
+    # period for recurrent models, the context prefix for feed-forward ones.
+    warmup = training.warmup_length if recurrent else context
+    interval = training.tbptt_interval if recurrent else x_train.shape[0]
 
     # Error-to-signal ratio divides by the target's energy, so a chunk of near
     # silence produces an enormous value that swamps the average and the
@@ -270,13 +303,18 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
             optimizer.zero_grad(set_to_none=True)
             segment_loss, steps = 0.0, 0
 
-            for offset in range(warmup, xb.shape[0], interval):
+            # Recurrent models skip their settling period; feed-forward models
+            # run the whole window, context included, and mask it out of the loss.
+            first = warmup if recurrent else 0
+            scored = 0 if recurrent else context
+
+            for offset in range(first, xb.shape[0], interval):
                 chunk_x = xb[offset : offset + interval]
                 chunk_y = yb[offset : offset + interval]
                 if chunk_x.shape[0] == 0:
                     break
 
-                if float(torch.mean(chunk_y**2)) < silence_threshold:
+                if float(torch.mean(chunk_y[scored:] ** 2)) < silence_threshold:
                     if recurrent:
                         # The state must still advance across skipped audio.
                         with torch.no_grad():
@@ -286,7 +324,9 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
 
                 with _autocast(training.precision, device):
                     prediction = _forward(model, chunk_x, recurrent)
-                    loss, _ = criterion.compute(prediction.float(), chunk_y.float())
+                    loss, _ = criterion.compute(
+                        prediction[scored:].float(), chunk_y[scored:].float()
+                    )
 
                 optimizer.zero_grad(set_to_none=True)
                 scaler.scale(loss).backward()
@@ -312,7 +352,7 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
         train_loss = epoch_loss / max(batches, 1)
         val_loss = _validate(
             model, criterion, x_val, y_val, training, recurrent, device,
-            silence_threshold,
+            silence_threshold, context,
         )
         if training.scheduler == "plateau":
             scheduler.step(val_loss if math.isfinite(val_loss) else train_loss)
@@ -388,13 +428,14 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
 def _validate(
     model, criterion, x_val, y_val, training, recurrent, device,
     silence_threshold: float = 1.0e-6,
+    context: int = 0,
 ) -> float:
     if x_val is None:
         return math.inf
 
     model.eval()
     total, batches = 0.0, 0
-    warmup = training.warmup_length if recurrent else 0
+    warmup = training.warmup_length if recurrent else context
 
     for start in range(0, x_val.shape[1], training.batch_size):
         xb = x_val[:, start : start + training.batch_size]
