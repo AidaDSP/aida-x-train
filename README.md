@@ -293,7 +293,7 @@ Losses can be combined and weighted in configuration:
 |---|---|---|
 | `"loss_functions": {"mse": 1.0, "mrstft": 0.0005}`, `"pre_filt": "none"` | `model_config` | `mse_weight` 1.0 + `mrstft_weight` 0.0005. NAM trains on **MSE**, not ESR; ESR is only its validation figure |
 | `"target_rms_dbfs": -18.0` (**default, all trainings**) | `model_config` | Training targets levelled to -18 dBFS RMS. MSE and MRSTFT are not scale invariant, so this keeps gradients comparable across captures. `prepare` stores the gain as `linear_gain` in `manifest.json` and leaves the data on disk untouched; training multiplies the targets by it in memory, `evaluate` divides the prediction by it and `export` divides it out of the output stage (`head_scale` for WaveNet, the dense layer for recurrent models), so the exported model keeps the amplifier's real gain. Set `null` to disable. Also applied by the Edge Impulse block |
-| `"receptive_field_context": true` | `training` | `nx`: every window is preceded by `receptive_field` samples of real audio from the same take, masked out of the loss. `segment_length` then counts only scored samples (NAM's `ny`, 8192) |
+| `"context_windows": true` | `training` | `nx`: every window is preceded by `receptive_field` samples of real audio from the same take, masked out of the loss. `segment_length` then counts only scored samples (NAM's `ny`, 8192) |
 | `"scheduler": "exponential"`, `"scheduler_gamma": 0.993` | `training` | `ExponentialLR` per epoch (0.993 standard WaveNet, 0.994 packed) |
 | `"weight_decay": 3.17e-7` | `training` | Adam weight decay used by the packed recipe |
 | `"validation_metric": "esr"` | `training` | NAM selects checkpoints by plain ESR of the raw signals |
