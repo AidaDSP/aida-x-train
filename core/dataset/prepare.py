@@ -341,7 +341,18 @@ def _regions_from_csv(
     return regions
 
 
-def _target_scale(train_targets: List[np.ndarray], level_dbfs: float) -> float:
+# RMS level, in dBFS, the training targets are brought to unless the model config
+# sets `target_rms_dbfs` to something else (or to null to leave them alone).
+DEFAULT_TARGET_RMS_DBFS = -18.0
+
+
+def target_level_dbfs(model_config: Dict[str, Any]) -> Optional[float]:
+    """The RMS level to train at, or None when levelling is switched off."""
+    value = model_config.get("target_rms_dbfs", DEFAULT_TARGET_RMS_DBFS)
+    return None if value is None else float(value)
+
+
+def compute_linear_gain(train_targets: List[np.ndarray], level_dbfs: float) -> float:
     """Gain that brings the training targets to `level_dbfs` RMS."""
     count = sum(t.size for t in train_targets)
     energy = sum(float(np.sum(t.astype(np.float64) ** 2)) for t in train_targets)
@@ -440,27 +451,27 @@ def run(experiment, force: bool = False) -> Dict[str, Any]:
                 targets[split].append(y[:, None])
                 pieces[split].append(int(x.size))
 
-    # Level the training target is brought to while training, as Neural Amp
-    # Modeler does (it uses -18 dBFS RMS). Spectral losses such as MRSTFT are
-    # not scale invariant, so without this the balance between them and the
-    # ESR term depends on how hot each capture happened to be recorded. The
-    # data on disk stay untouched: training applies `target_scale` in memory
-    # and export divides it back out of the output layer, so the exported
+    # Training targets are levelled to a fixed RMS, as Neural Amp Modeler does.
+    # Spectral and squared-error losses are not scale invariant, so without this
+    # the balance between loss terms and the size of the gradients depend on how
+    # hot each capture happened to be recorded. The data on disk stay untouched:
+    # training multiplies the targets by `linear_gain` in memory and export
+    # divides it back out of the model's final linear stage, so the exported
     # model keeps the amplifier's real gain.
-    target_scale = 1.0
-    target_level = config.model.get("target_rms_dbfs")
-    if target_level is not None:
-        target_scale = _target_scale(targets["train"], float(target_level))
+    linear_gain = 1.0
+    level = target_level_dbfs(config.model)
+    if level is not None:
+        linear_gain = compute_linear_gain(targets["train"], level)
         LOGGER.info(
-            "  training target scaled by %.4f (%+.2f dB) to %.1f dBFS RMS",
-            target_scale,
-            20.0 * np.log10(target_scale),
-            float(target_level),
+            "  training targets levelled to %.1f dBFS RMS: linear_gain %.4f (%+.2f dB)",
+            level,
+            linear_gain,
+            20.0 * np.log10(linear_gain),
         )
 
     summary: Dict[str, Any] = {
         "samplerate": samplerate,
-        "target_scale": target_scale,
+        "linear_gain": linear_gain,
         "input_channels": 1 + len(param_names),
         "param_names": param_names,
         "aligned": do_align,

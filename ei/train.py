@@ -130,10 +130,19 @@ def write_dataset(X_train, X_test, n_params: int, exp_dir: str):
     np.save(dataset_dir / "x_test.npy",  X_te)
     np.save(dataset_dir / "y_test.npy",  y_te)
 
+    # Same target levelling as the local pipeline: training multiplies the
+    # targets by linear_gain, export divides it out of the output stage.
+    from core.dataset.prepare import compute_linear_gain, target_level_dbfs
+
+    level = target_level_dbfs({})
+    linear_gain = compute_linear_gain([y_tr], level) if level is not None else 1.0
+    print(f"Training targets levelled to {level} dBFS RMS: linear_gain {linear_gain:.4f}")
+
     manifest = {
         "input_channels": n_in,
         "samplerate": 48000,
         "pieces": {"train": [X_tr.shape[0]]},
+        "linear_gain": linear_gain,
     }
     with open(dataset_dir / "manifest.json", "w") as f:
         json.dump(manifest, f)
@@ -186,6 +195,9 @@ def main():
           f"epochs={args.epochs} lr={args.learning_rate} sr={args.samplerate} "
           f"seg={args.segment_length} n_params={n_params}/{MAX_PARAMS}")
 
+    sys.path.insert(0, "/app")
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
     X_train, X_test = load_ei_features(args.data_directory)
 
     for subdir in ("dataset", "checkpoints", "logs", "artifacts"):
@@ -198,7 +210,6 @@ def main():
     with open(os.path.join(EXP_DIR, "state.json"), "w") as f:
         json.dump({"phases": {"prepare": {"completed_at": "ei"}}}, f)
 
-    sys.path.insert(0, "/app")
     import core.cli as cli
 
     print("=== train ===")

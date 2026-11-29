@@ -227,14 +227,14 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
             "they use training.warmup_length"
         )
 
-    # Level the targets as the dataset manifest asks (model_config.target_rms_dbfs).
-    # Export divides the same factor out of the output layer.
-    target_scale = float(manifest.get("target_scale", 1.0))
-    if target_scale != 1.0:
-        y_train = y_train * target_scale
+    # Targets are trained at a levelled amplitude (see prepare, model_config.
+    # target_rms_dbfs); export divides the same gain out of the output stage.
+    linear_gain = float(manifest.get("linear_gain", 1.0))
+    if linear_gain != 1.0:
+        y_train = y_train * linear_gain
         if y_val is not None:
-            y_val = y_val * target_scale
-        LOGGER.info("Training targets scaled by %.4f", target_scale)
+            y_val = y_val * linear_gain
+        LOGGER.info("Training targets scaled by %.4f", linear_gain)
 
     pieces = manifest.get("pieces", {})
     x_train, y_train = _segment(

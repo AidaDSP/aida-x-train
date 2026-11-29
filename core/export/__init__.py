@@ -240,19 +240,19 @@ def _export_wavenet(
 # ---------------------------------------------------------------------------
 # Target level compensation
 
-def _undo_target_scale(
-    state: Dict[str, torch.Tensor], arch: str, mc: Dict[str, Any], scale: float
+def _undo_linear_gain(
+    state: Dict[str, torch.Tensor], arch: str, linear_gain: float
 ) -> Dict[str, torch.Tensor]:
     """Divides the training target gain out of the model's final linear stage.
 
-    The network was trained to reproduce the recording multiplied by `scale`.
-    Its last operation is linear (the WaveNet head scale, the dense layer of a
-    recurrent model), so dividing that stage by `scale` makes the exported
-    model reproduce the recording at its true level, with nothing added to the
-    runtime.
+    The network was trained to reproduce the recording multiplied by
+    `linear_gain`. Its last operation is linear (the WaveNet head scale, the
+    dense layer of a recurrent model), so dividing that stage by `linear_gain`
+    makes the exported model reproduce the recording at its true level, with
+    nothing added to the runtime.
     """
     state = dict(state)
-    inverse = 1.0 / scale
+    inverse = 1.0 / linear_gain
 
     if arch == "wavenet":
         state["head_scale"] = state["head_scale"] * inverse
@@ -263,7 +263,7 @@ def _undo_target_scale(
     else:
         raise ExportError(f"no level compensation for architecture {arch!r}")
 
-    LOGGER.info("Output stage divided by %.4f to undo the training target level", scale)
+    LOGGER.info("Output stage divided by %.4f to undo the training target gain", linear_gain)
     return state
 
 
@@ -313,9 +313,9 @@ def run(
 
     arch = str(mc.get("model") or mc.get("architecture") or "").lower()
 
-    target_scale = float(manifest.get("target_scale", 1.0))
-    if target_scale != 1.0:
-        state = _undo_target_scale(state, arch, mc, target_scale)
+    linear_gain = float(manifest.get("linear_gain", 1.0))
+    if linear_gain != 1.0:
+        state = _undo_linear_gain(state, arch, linear_gain)
 
     if arch == "simplernn":
         model_dict = _export_simple_rnn(state, mc, model, settle_samples)
