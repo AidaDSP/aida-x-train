@@ -104,3 +104,17 @@ def test_evaluate_divides_model_output_by_target_scale(tmp_path):
     result = evaluate.run(exp, split="val")
     assert result["esr"] == pytest.approx(evaluate.esr(raw / 5.0, y), rel=1e-3)
     assert result["esr"] != pytest.approx(evaluate.esr(raw, y), rel=1e-3)
+
+
+def test_playback_trims_exported_at_top_level(tmp_path):
+    from core import train
+    from core.export import run as export_run
+
+    exp = make_experiment(tmp_path, TINY_LSTM)
+    exp.config.metadata.update({"out_gain": -3.5, "in_gain": 1.0})
+    train.run(exp, resume=False)
+    export_run(exp, settle_samples=0)
+    exported = json.loads((exp.artifact_dir / "model.aidax").read_text())
+    assert exported["out_gain"] == -3.5
+    assert exported["in_gain"] == 1.0
+    assert "out_gain" not in make_experiment(tmp_path / "b", TINY_LSTM).config.metadata
