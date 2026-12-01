@@ -122,12 +122,15 @@ def _gru_layer(state: Dict[str, torch.Tensor], n: int, hidden_size: int) -> Dict
 
 
 def _export_simple_rnn(
-    state: Dict[str, torch.Tensor], mc: Dict[str, Any], model: Any, settle_samples: int
+    state: Dict[str, torch.Tensor],
+    mc: Dict[str, Any],
+    model: Any,
+    settle_samples: int,
+    input_size: int,
 ) -> Dict[str, Any]:
     unit_type  = str(mc.get("unit_type", "LSTM")).upper()
     hidden_size = int(mc.get("hidden_size", 12))
     num_layers  = int(mc.get("num_layers", 1))
-    input_size  = int(mc.get("input_size", 1))
 
     layers: List[Dict] = []
     for n in range(num_layers):
@@ -318,7 +321,7 @@ def run(
         state = _undo_linear_gain(state, arch, linear_gain)
 
     if arch == "simplernn":
-        model_dict = _export_simple_rnn(state, mc, model, settle_samples)
+        model_dict = _export_simple_rnn(state, mc, model, settle_samples, input_size)
     elif arch == "wavenet":
         model_dict = _export_wavenet(state, model)
     else:
