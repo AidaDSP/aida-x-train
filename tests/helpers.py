@@ -36,14 +36,14 @@ TINY_LSTM = {
 
 
 def make_experiment(
-    directory, model_config, training=None, scale=1.0, seed=0, linear_gain=None
+    directory, model_config, training=None, scale=1.0, seed=0, linear_gain=None, input_channels=1
 ):
     """Writes a config and a prepared synthetic dataset; returns the Experiment."""
     from core.experiment import Experiment
 
     rng = np.random.default_rng(seed)
     pieces = {"train": [3000, 2500], "val": [1500]}
-    manifest = {"input_channels": 1, "samplerate": 8000, "pieces": pieces}
+    manifest = {"input_channels": input_channels, "samplerate": 8000, "pieces": pieces}
     if linear_gain is not None:
         manifest["linear_gain"] = linear_gain
     cfg = {
@@ -70,7 +70,11 @@ def make_experiment(
         n = sum(sizes)
         x = (rng.standard_normal(n) * 0.3).astype(np.float32)
         y = (np.tanh(3 * x) * 0.4 * scale).astype(np.float32)
-        np.save(exp.dataset_dir / f"x_{split}.npy", x[:, None])
+        x = x[:, None]
+        if input_channels > 1:
+            # audio followed by constant knob values, as prepare writes them for parametric datasets
+            x = np.concatenate([x, np.full((n, input_channels - 1), 0.5, np.float32)], axis=1)
+        np.save(exp.dataset_dir / f"x_{split}.npy", x)
         np.save(exp.dataset_dir / f"y_{split}.npy", y[:, None])
     (exp.dataset_dir / "manifest.json").write_text(json.dumps(manifest))
     exp.mark_complete("prepare")
