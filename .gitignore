@@ -1,8 +1,12 @@
-# Ignore everything in the Dataset directory
+# Dataset directory: ignore audio/tensor data, keep scripts and region CSVs
+dataset/*
 Dataset/*
-
-# Except the bash script
+!dataset/*.sh
 !Dataset/*.sh
+!dataset/csv/
+!dataset/csv/*
+!Dataset/csv/
+!Dataset/csv/*
 
 # Ignore pycache
 __pycache__
