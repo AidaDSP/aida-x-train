@@ -7,7 +7,7 @@ This directory contains the Edge Impulse compatibility layer for aida-x-train.
 | file | purpose |
 |------|---------|
 | `train.py` | Container entrypoint — EI calls this when a training job starts |
-| `cli.py` | Local CLI — drives the full EI pipeline from a v2 config via API |
+| `cli.py` | Local CLI — drives the full EI pipeline from an experiment config via API |
 | `upload.py` | Low-level upload helper (used by `cli.py upload`) |
 | `dataset.py` | Stub — EI packaging not wired to the new CLI yet |
 | `parameters.json` | EI block parameter schema (all 16 params exposed in Studio UI) |
@@ -142,7 +142,7 @@ python3 -m ei.cli download --experiment runs/ei_jvm_snapshot
 
 All 16 parameters in `parameters.json` are passed via `customParameters` in the
 training API call and read from `sys.argv` by `train.py`.  They are derived
-automatically from the v2 config by `ei/cli.py:_config_to_custom_params`:
+automatically from the experiment config by `ei/cli.py:_config_to_custom_params`:
 
 | parameter | source in config |
 |---|---|
