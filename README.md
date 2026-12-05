@@ -140,13 +140,13 @@ runs/my_amp/
 
 ---
 
-## Configuration Schema (v2)
+## Configuration Schema (v1)
 
 Experiments are specified via a single versioned JSON configuration:
 
 ```json
 {
-  "version": 2,
+  "version": 1,
   "model_config": {
     "model": "SimpleRNN",
     "unit_type": "LSTM",
@@ -178,7 +178,7 @@ Experiments are specified via a single versioned JSON configuration:
     "name": "Vintage Lead Amp",
     "author": "Aida DSP",
     "gear_make": "Custom Tube Amp",
-    "license": "CC BY-ND 4.0"
+    "license": "CC BY-NC 4.0"
   }
 }
 ```
@@ -427,4 +427,8 @@ The architectures, losses, and signal generation methods are based on published 
 
 ## License
 
-MIT License. See file headers for individual module attributions.
+### Source Code License
+The `aida-x-train` codebase is released under the **MIT License**. See file headers for individual module attributions.
+
+### Model License
+The model weights and exported `.aidax` artifacts represent captures of physical hardware. By default, exported models are released under the Non-Commercial license **CC BY-NC 4.0** (Creative Commons Attribution-NonCommercial 4.0 International) unless explicitly configured by the user via the `metadata.license` field in the experiment configuration.
