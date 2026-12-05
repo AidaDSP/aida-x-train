@@ -2,6 +2,37 @@
 
 This directory contains the Edge Impulse compatibility layer for aida-x-train.
 
+## Project Setup
+
+To get started with Edge Impulse Studio:
+
+1. **Visit the Reference Project**:
+   Open the official AIDA-X reference project on Edge Impulse Studio:
+   [https://studio.edgeimpulse.com/studio/836188](https://studio.edgeimpulse.com/studio/836188)
+
+2. **Clone the Project**:
+   Click the **"Clone this project"** button in the top-right corner.
+   *(This will also guide you through creating a free Edge Impulse account if you do not already have one).*
+
+3. **Get Your Project ID**:
+   Once cloned, Edge Impulse will create a copy under your account and assign it a unique project ID (`<user-prj-id>`), visible in your browser address bar: `https://studio.edgeimpulse.com/studio/<user-prj-id>`.
+
+4. **Generate an Admin API Key**:
+   Navigate to your project keys page at:
+   `https://studio.edgeimpulse.com/studio/<user-prj-id>/keys`
+   - Click **"Add new API key"**.
+   - Select the **"Admin"** role.
+   - Check **"Set as development key"**.
+   - Copy the generated API key.
+
+5. **Set Environment Variables**:
+   ```bash
+   export EI_STUDIO_API_KEY=<user-api-key>
+   export EI_PROJECT_ID=<user-prj-id>
+   ```
+
+---
+
 ## Files
 
 | file | purpose |
@@ -10,18 +41,7 @@ This directory contains the Edge Impulse compatibility layer for aida-x-train.
 | `cli.py` | Local CLI — drives the full EI pipeline from an experiment config via API |
 | `upload.py` | Low-level upload helper (used by `cli.py upload`) |
 | `dataset.py` | Stub — EI packaging not wired to the new CLI yet |
-| `parameters.json` | EI block parameter schema (all 16 params exposed in Studio UI) |
-
----
-
-## Prerequisites
-
-```bash
-export EI_STUDIO_API_KEY=<project-level API key>
-export EI_PROJECT_ID=836188
-```
-
-The API key lives in Studio → Dashboard → Keys → Add new API key.
+| `parameters.json` | EI block parameter schema (all 17 params exposed in Studio UI) |
 
 ---
 
