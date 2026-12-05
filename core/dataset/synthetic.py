@@ -17,7 +17,7 @@ Sensor axis layout matches the fixed 4-sensor schema:
     [input_audio, param_0, param_1, target_audio]
 Unused parameter channels are zero-padded.
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

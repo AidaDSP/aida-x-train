@@ -6,7 +6,7 @@ Recurrent models (LSTM / GRU), equivalent to Automated-GuitarAmpModelling's Simp
 `nn.LSTM` / `nn.GRU` are used directly rather than hand-written cells so that
 cuDNN's fused kernels are available, which is a large speedup on GPU.
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

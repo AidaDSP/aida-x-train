@@ -18,7 +18,7 @@ compare amplifier models:
 The whole test split is processed in one pass, after prewarming the model on
 silence, exactly as a plugin would after loading it.
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

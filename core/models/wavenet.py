@@ -25,7 +25,7 @@ code change. Two widely referenced configurations correspond to:
   per-layer kernel sizes (6 and 15), an irregular dilation schedule
   (1, 3, 7, 17, 41, 101, 239), and a dilated convolutional head (kernel size 16).
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

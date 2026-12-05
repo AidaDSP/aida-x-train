@@ -7,7 +7,7 @@ Losses are selected and weighted from the config, so a run can combine any
 number of them. The pre-emphasis filter follows Wright & Vaelimaeki 2019,
 "Perceptual Loss Function for Neural Modelling of Audio Systems".
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

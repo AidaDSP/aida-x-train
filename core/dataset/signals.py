@@ -11,7 +11,7 @@ are based on and inspired by Oleg Kapitonov's tubeAmp-Designer project:
 https://github.com/olegkapitonov/tubeAmp-Designer.git
 Copyright (c) 2020 Oleg Kapitonov (SPDX-License-Identifier: GPL-3.0-only).
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

@@ -16,7 +16,7 @@ The split comes from region markers in a csv file when one is given, so that
 it is explicit and reproducible, rather than a ratio applied to whatever order
 the recordings happen to be in.
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

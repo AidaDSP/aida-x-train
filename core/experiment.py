@@ -15,7 +15,7 @@ re-running the earlier ones.
         artifacts/           exported models and reports
         state.json           which phases have completed
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

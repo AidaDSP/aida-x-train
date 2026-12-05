@@ -17,7 +17,7 @@ explicitly:
   - checkpoint and resume, saved every epoch, because training is often run on
     preemptible machines.
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

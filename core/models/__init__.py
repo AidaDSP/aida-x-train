@@ -8,7 +8,7 @@ topology is a configuration change. Each model declares whether it can be
 deployed, i.e. whether the runtime engine can represent it; research-only
 topologies are allowed to train but refused at export.
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

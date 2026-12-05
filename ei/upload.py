@@ -18,7 +18,7 @@ Usage:
     export EI_STUDIO_API_KEY=<key>
     python3 ei/upload.py --dataset-dir /path/to/files --project-id <id>
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

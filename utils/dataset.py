@@ -6,7 +6,7 @@ AIDA-X neural audio processor model refactored for Edge Impulse custom learning 
 
 This file contains the methods to generate the dataset on-the fly for the experiments.
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

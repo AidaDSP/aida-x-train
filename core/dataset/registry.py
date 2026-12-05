@@ -17,7 +17,7 @@ they are generated as ``param_0``, ``param_1``, ... .
 Note that the registry is a Python module and is *executed* in order to be
 read. Only import registries you trust.
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

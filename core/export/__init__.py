@@ -47,7 +47,7 @@ WaveNet (feed-forward conditional)
   order, with head_scale appended last. The architecture description comes
   from WaveNet.describe().
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

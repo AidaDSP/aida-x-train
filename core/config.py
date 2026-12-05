@@ -8,7 +8,7 @@ reproduced or resumed from it alone. Command line flags override individual
 fields; the *resolved* config is written into the experiment directory and is
 what later phases read.
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

@@ -14,7 +14,7 @@ The whole workflow is one experiment, run in phases that share a directory:
 Each phase is resumable and records its completion, so an interrupted run can
 be continued rather than restarted.
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 
