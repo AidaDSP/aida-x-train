@@ -9,15 +9,15 @@ Usage:
     export EI_PROJECT_ID=836188
 
     # Full pipeline from a config
-    python3 -m ei.cli run --config configs/real/plexi_lstm16.json
+    python3 -m ei.cli run --config configs/foo_experiment_1_config.json
 
     # Or step by step
-    python3 -m ei.cli configure-dsp  --config configs/real/plexi_lstm16.json
-    python3 -m ei.cli prepare        --config configs/real/plexi_lstm16.json --experiment runs/plexi
-    python3 -m ei.cli upload         --experiment runs/plexi
-    python3 -m ei.cli train          --config configs/real/plexi_lstm16.json
+    python3 -m ei.cli configure-dsp  --config configs/foo_experiment_1_config.json
+    python3 -m ei.cli prepare        --config configs/foo_experiment_1_config.json --experiment runs/my_experiment
+    python3 -m ei.cli upload         --experiment runs/my_experiment
+    python3 -m ei.cli train          --config configs/foo_experiment_1_config.json
     python3 -m ei.cli status         --job-id <id>
-    python3 -m ei.cli download       --experiment runs/plexi
+    python3 -m ei.cli download       --experiment runs/my_experiment
 
 Environment variables:
     EI_STUDIO_API_KEY   project-level API key (required)
