@@ -7,7 +7,7 @@ This script tests the ESR, DC, and pre-emphasis loss functions to ensure
 they work correctly with the expected tensor shapes from RNN PyTorch models.
 Includes visualization capabilities for loss behavior analysis.
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 

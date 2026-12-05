@@ -5,7 +5,7 @@ aida-x-train-ei: Test script for generate_edge_impulse_dataset function
 Tests the Edge Impulse dataset generation functionality using an existing config file
 created by test_generate_config. Assumes all audio files and paths are present.
 
-Copyright (c) 2025 Aida DSP (Massimo Pennazio)
+Copyright (c) 2026 Aida DSP (Massimo Pennazio)
 SPDX-License-Identifier: MIT
 """
 
