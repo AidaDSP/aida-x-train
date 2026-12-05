@@ -43,7 +43,7 @@ Once your cloned project is set up, `ei.cli` automates the entire cloud pipeline
 - Launches the PyTorch training container on Edge Impulse GPU nodes (Tesla T4).
 - Monitors training progress and downloads the trained `model.aidax` artifact.
 
-> **Human Intervention**: None is required during normal execution. Because you cloned the reference project, the impulse already has the Raw Data DSP block and custom AIDA-X learn block wired. If you ever adjust the Impulse manually in Studio, simply ensure the Raw Data block feeds into the AIDA-X block.
+> **Human Intervention**: None is required during normal execution. Because you cloned the reference project, the impulse already has the Raw Data DSP block and custom AIDA-X learn block wired. We recommend not to alter the Impulse manually in the Studio. For suggestions or questions, please open an issue in this repository.
 
 ### Full Pipeline (One Command)
 
