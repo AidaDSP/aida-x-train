@@ -327,42 +327,21 @@ Losses can be combined and weighted in configuration:
 Produces model.aidax (RTNeural weights) + model.tflite (profiler stub) in /home/
 ```
 
-### Excitation Audio Generation (`generate-input`)
+### Dataset Generation & Edge-of-Breakup Sweeps (Experimental)
 
-To capture real hardware or analog gear, generate a standardized 24-bit PCM `.wav` excitation file and corresponding Reaper `.csv` region markers:
+`aida-x-train` includes tools to generate excitation audio and dataset files on-the-fly:
 
 ```bash
+# Generate 24-bit PCM excitation WAV and Reaper region CSV
 python3 -m core generate-input --out-wav input.wav --out-csv input.csv --samplerate 48000
-```
 
-The excitation audio includes:
-- Timing calibration blips for automated delay compensation.
-- Multitone logarithmic sine sweeps and white noise bursts for broad-spectrum excitation.
-- Oleg Kapitonov's 15 edge-of-breakup calibration tones modulated with quadratic amplitude curves (`(i / (N - 1))^2`), systematically exercising the non-linear distortion onset.
-- Standard 24-bit PCM WAV encoding: universally compatible with all audio DAWs and reamping interfaces.
-
-### Synthetic Dataset Generation & Edge-of-Breakup Sweeps
-
-A programmatic dataset generator creates multi-axis Edge Impulse Data Acquisition CBOR (or JSON) files across parameter grids with pre-windowed chunking:
-
-```bash
-# Generate pre-windowed CBOR chunks matching 500 ms window (default)
+# Generate multi-axis Edge Impulse Data Acquisition CBOR files
 python3 -m core generate-dataset --out-directory ./synth_dataset --num-params 1 --format cbor
-
-# Or generate JSON files
-python3 -m core generate-dataset --out-directory ./synth_dataset --num-params 2 --format json
 ```
 
-The generator produces logarithmic chirps modulated by an exponential/quadratic amplitude curve (`(t / T)^2`), engineered to systematically probe the non-linear **edge-of-breakup** transition in tube amplifier stages across dynamic ranges and frequencies. This methodology is inspired by Oleg Kapitonov's *tubeAmp-Designer*. Files adhere strictly to the fixed 4-sensor schema (`[input_audio, param_0, param_1, target_audio]`) and are pre-windowed to avoid cloud DSP generation bottlenecks.
+The generator produces timing calibration blips, broad-spectrum sweeps, and edge-of-breakup calibration tones inspired by Oleg Kapitonov's *tubeAmp-Designer*, formatted as multi-axis Edge Impulse Data Acquisition CBOR (or JSON) files.
 
-### Audio Fidelity and Edge Impulse Storage Format
-
-Edge Impulse processes and stores audio without any lossy perceptual codecs:
-
-- **Zero Lossy Audio Compression**: Edge Impulse does **not** compress audio using lossy codecs (such as MP3, AAC, or Opus) at any point in the pipeline. Audio fidelity is strictly maintained throughout ingestion, feature caching, and training.
-- **Data Acquisition Ingestion**: Datasets can be ingested either as uncompressed PCM WAV files or via the multi-axis Data Acquisition JSON format containing raw time-series floating-point arrays. Network transport compression (such as gzip `.json.gz` or CBOR) operates at the container level and is bit-for-bit **lossless**.
-- **Raw Data DSP Feature Storage**: When the Edge Impulse Raw Data DSP block generates the feature cache for the custom learning block, it emits uncompressed IEEE 754 32-bit floating-point arrays (`X_split_train.npy` and `X_split_test.npy` or HuggingFace `.safetensors`).
-- **Dynamic Range & Micro-transients**: The training container ingests these FP32 arrays directly into GPU memory, ensuring $>140\text{ dB}$ SNR dynamic range and preserving subtle micro-transients, dynamic sag, and non-linear harmonic saturation without quantization distortion.
+> **Warning**: On-the-fly synthetic dataset generation is experimental and currently not ready for production model training. It is undergoing active development and will be refined in a future release. For production training, please use the standard capture datasets listed in the [Capture Signals & Datasets](#capture-signals--datasets) section.
 
 ---
 
