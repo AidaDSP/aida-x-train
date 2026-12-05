@@ -307,15 +307,6 @@ Losses can be combined and weighted in configuration:
   - `hp`: High-pass filtering.
   - `none`: Flat frequency weighting.
 
-### Neural Amp Modeler (NAM) Recipe Compatibility
-
-`aida-x-train` supports training options matching how Neural Amp Modeler trains its models:
-- Training on MSE + Multi-Resolution STFT (`mrstft`) loss.
-- Target level conditioning (automatic levelling to -18 dBFS RMS with output-stage compensation on export).
-- Real-audio context windows (`context_windows: true`).
-- Exponential learning rate scheduling and Adam weight decay.
-- Checkpoint validation selection on plain raw ESR.
-
 ---
 
 ## Edge Impulse Custom Learning Block
