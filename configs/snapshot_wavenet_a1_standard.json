@@ -3,8 +3,10 @@
   "model_config": {
     "architecture": "wavenet",
     "head_scale": 0.02,
+    "samplerate": 48000,
     "layers": [
       {
+        "input_size": 1,
         "channels": 16,
         "head_size": 8,
         "kernel_size": 3,
@@ -22,10 +24,10 @@
         ],
         "head_kernel_size": 1,
         "head_bias": false,
-        "activation": "tanh",
-        "input_size": 1
+        "activation": "tanh"
       },
       {
+        "input_size": 16,
         "channels": 8,
         "head_size": 1,
         "kernel_size": 3,
@@ -43,34 +45,38 @@
         ],
         "head_kernel_size": 1,
         "head_bias": true,
-        "activation": "tanh",
-        "input_size": 16
+        "activation": "tanh"
       }
     ],
     "loss_functions": {
       "esr": 0.75,
       "dc": 0.25
     },
-    "pre_filt": "awlp",
-    "samplerate": 48000
+    "pre_filt": "awlp"
   },
   "params": {
     "n": 0,
     "datasets": [
       {
-        "input": "input.wav",
-        "target": "target.wav"
+        "input": "dataset/input.wav",
+        "target": "dataset/target.wav"
       }
     ],
-    "csv": null
+    "csv": "dataset/csv/aidax_reference.csv"
   },
   "training": {
-    "epochs": 10,
+    "epochs": 100,
+    "batch_size": 16,
+    "segment_length": 24000,
+    "warmup_length": 1000,
+    "context_windows": true,
+    "validation_metric": "esr",
     "learning_rate": 0.005,
-    "batch_size": 16
+    "early_stopping_patience": 20,
+    "min_learning_rate": 1e-06
   },
   "metadata": {
-    "name": "WaveNet Example",
-    "version": "1.0.0"
+    "name": "snapshot-wavenet-a1-standard",
+    "license": "CC BY-NC 4.0"
   }
 }

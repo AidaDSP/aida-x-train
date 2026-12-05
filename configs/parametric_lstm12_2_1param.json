@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "model_config": {
+    "model": "SimpleRNN",
+    "unit_type": "LSTM",
+    "hidden_size": 12,
+    "num_layers": 2,
+    "samplerate": 48000,
+    "loss_functions": {
+      "esr": 0.75,
+      "dc": 0.25
+    },
+    "pre_filt": "awlp",
+    "normalization": false
+  },
+  "params": {
+    "n": 1,
+    "datasets": [
+      {
+        "input": "dataset/input.wav",
+        "target": "dataset/target_gain_02.wav",
+        "params": {
+          "gain": 0.2
+        }
+      },
+      {
+        "input": "dataset/input.wav",
+        "target": "dataset/target_gain_05.wav",
+        "params": {
+          "gain": 0.5
+        }
+      },
+      {
+        "input": "dataset/input.wav",
+        "target": "dataset/target_gain_08.wav",
+        "params": {
+          "gain": 0.8
+        }
+      }
+    ],
+    "csv": "dataset/csv/aidax_reference.csv"
+  },
+  "training": {
+    "epochs": 100,
+    "batch_size": 16,
+    "segment_length": 24000,
+    "warmup_length": 1000,
+    "tbptt_interval": 2048,
+    "learning_rate": 0.005,
+    "early_stopping_patience": 20,
+    "min_learning_rate": 1e-06
+  },
+  "metadata": {
+    "name": "parametric-lstm12-2-1param",
+    "license": "CC BY-NC 4.0"
+  }
+}
