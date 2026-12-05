@@ -382,6 +382,7 @@ This project builds directly upon pioneering work across the audio DSP and neura
 
 - **Alec Wright**: For foundational research in real-time neural guitar amplifier emulation, the perceptual `awlp` loss formulation, and the original [Automated-GuitarAmpModelling](https://github.com/Alec-Wright/Automated-GuitarAmpModelling) repository that catalyzed open-source virtual analog modeling.
 - **Jatin Chowdhury**: For creating [RTNeural](https://github.com/jatinchowdhury18/RTNeural), the lightweight, highly optimized, multi-backend (Eigen, XSIMD, STL) real-time neural network inference engine that powers AIDA-X across embedded platforms and desktop DAWs.
+- **Keith Bloemer (GuitarML)**: For the intuition of coupling Alec Wright's model training with the RTNeural inference engine for real-time neural guitar audio.
 - **Filipe Coelho (falkTX)**: For outstanding architectural guidance, plugin integration expertise, and tireless support across [aidadsp-lv2](https://github.com/AidaDSP/aidadsp-lv2) and the [AIDA-X](https://github.com/AidaDSP/AIDA-X) cross-platform plugin ecosystem (powered by DPF).
 - **Steven Atkinson**: For [neural-amp-modeler (NAM)](https://github.com/sdatkinson/neural-amp-modeler), calibration transient detection heuristics, and advancing deep learning for guitar tone.
 - **Oleg Kapitonov**: For [tubeAmp-Designer](https://github.com/olegkapitonov/tubeAmp-Designer.git) and the edge-of-breakup non-linear test excitation methodologies.
