@@ -73,8 +73,11 @@ aida-x-train/
 ├── grui/                    # Decoupled Gradio Web UI
 │   ├── app.py               # Web interface calling core experiment workflows
 │   └── compose.grui.yaml    # Docker Compose definition for local UI deployment
-├── Configs/                 # Model and experiment configuration files
-├── Tests/                   # Unit, functional, and equivalence test suite
+├── dataset/                 # Dataset tools and pre-crafted region marker CSVs
+│   ├── csv/                 # Standard CSV region files (AIDA-X reference, NAM v1, v2, v3)
+│   └── fetch_dataset.sh     # Academic dataset retrieval script
+├── configs/                 # Model and experiment configuration templates
+├── tests/                   # Unit, functional, and equivalence test suite
 ├── Dockerfile               # Production CUDA training container
 └── Dockerfile.ei            # Edge Impulse custom block CUDA container
 ```
@@ -137,6 +140,29 @@ runs/my_amp/
 | `edge-impulse` | Formats prepared audio into multi-channel Edge Impulse datasets. |
 | `generate-input` | Generates excitation input audio WAV and Reaper CSV region markers for hardware reamping. |
 | `generate-dataset`| Generates synthetic multi-axis JSON datasets across parameter grids with edge-of-breakup sweeps. |
+
+---
+
+## Datasets & Region Markers
+
+`aida-x-train` supports standard amplifier reamping datasets via Reaper CSV region markers. Pre-crafted CSV marker files are located in `dataset/csv/`.
+
+### Supported Standard Datasets
+
+| Dataset | Sample Rate | Duration | Notes | Region CSV |
+|---|---|---|---|---|
+| **AIDA-X Reference** | 48 kHz | ~5m 02s | Official capture signal: blips, noise, NAM synthetic DI, and dynamic human guitar riffs. [Download input.wav (Google Drive)](https://drive.google.com/file/d/1TNpaPPc9tdCu6OA1VETWvufc7wG2nQTJ/view?usp=sharing) | `dataset/csv/aidax_reference.csv` |
+| **NAM v1 / v1.1.1** | 48 kHz | ~2m 59s | Legacy NAM dataset (`v1_1_1.wav`) with 9s validation split at end. | `dataset/csv/nam_v1_1_1.csv` |
+| **NAM v2.0.0** | 48 kHz | ~3m 11s | NAM v2 dataset (`v2_0_0.wav`) with 2x 9s validation splits and trailing blips. | `dataset/csv/nam_v2_0_0.csv` |
+| **NAM v3.0.0** | 48 kHz | ~3m 10s | Modern standard NAM capture signal (`input.wav` / `v3_0_0.wav`) with 9s validation at start and end. | `dataset/csv/nam_v3_0_0.csv` |
+
+### Generating Region CSV Files
+
+To generate or re-create any standard region CSV file:
+```bash
+python3 -m core.dataset.csv_generators --format aidax --out dataset/csv/aidax_reference.csv
+# Formats: aidax, nam_v1, nam_v2, nam_v3
+```
 
 ---
 
@@ -287,7 +313,7 @@ Losses can be combined and weighted in configuration:
 
 ### Training WaveNets with the Neural Amp Modeler recipe
 
-`configs/real/plexi_wavenet_nam_recipe.json` reproduces, mathematically, how Neural Amp Modeler trains its WaveNets. Each option can also be used on its own.
+`configs/benchmarks/jvm_metal_snapshot_wavenet_nam.json` reproduces, mathematically, how Neural Amp Modeler trains its WaveNets. Each option can also be used on its own.
 
 | Option | Where | NAM equivalent |
 |---|---|---|
