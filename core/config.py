@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-CONFIG_VERSION = 2
+CONFIG_VERSION = 1
 
 DEFAULT_SAMPLERATE = 48000
 

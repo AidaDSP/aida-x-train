@@ -153,7 +153,7 @@ def write_dataset(X_train, X_test, n_params: int, exp_dir: str):
 
 def build_config(args, n_params: int, exp_dir: str) -> str:
     cfg = {
-        "version": 2,
+        "version": 1,
         "model_config": {
             "model": "SimpleRNN",
             "unit_type": args.model_type,

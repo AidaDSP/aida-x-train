@@ -191,7 +191,7 @@ def entry_to_config(
     model["samplerate"] = samplerate
 
     return {
-        "version": 2,
+        "version": 1,
         "model_config": model,
         "params": {
             "n": count,
