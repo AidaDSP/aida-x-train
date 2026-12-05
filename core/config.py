@@ -52,12 +52,12 @@ class TrainingConfig:
     # When true every training window is preceded by real audio from the same
     # take, and the loss ignores that prefix: `receptive_field` samples for
     # feed-forward models (so they never train on the transient their left zero
-    # padding creates; Neural Amp Modeler's `nx`), `warmup_length` samples for
-    # recurrent ones (which settle their hidden state on genuine preceding
-    # audio instead of discarding the first `warmup_length` samples of each
-    # window). `segment_length` then counts only the samples that are scored
-    # (NAM's `ny`), so no training audio is wasted. Windows never cross a
-    # piece join, and a piece too short for prefix plus segment is dropped.
+    # padding creates), `warmup_length` samples for recurrent ones (which
+    # settle their hidden state on genuine preceding audio instead of discarding
+    # the first `warmup_length` samples of each window). `segment_length` then
+    # counts only the samples that are scored, so no training audio is wasted.
+    # Windows never cross a piece join, and a piece too short for prefix plus
+    # segment is dropped.
     context_windows: bool = False
     # Truncated backpropagation through time: update every N samples.
     tbptt_interval: int = 2048
@@ -65,8 +65,7 @@ class TrainingConfig:
     # What the validation pass reports, and so what picks the best checkpoint
     # and drives early stopping and the plateau schedule. "loss" is the
     # configured training loss (pre-emphasis included); "esr" is the plain
-    # error-to-signal ratio of the raw signals, which is how Neural Amp
-    # Modeler selects its checkpoints.
+    # error-to-signal ratio of the raw signals evaluated without pre-emphasis.
     validation_metric: str = "loss"
     # Learning-rate schedule. The rate is halved once the validation loss has
     # stopped improving for `scheduler_patience` epochs, but never taken below
@@ -77,12 +76,11 @@ class TrainingConfig:
     min_learning_rate: float = 1.0e-6
     # "plateau" (default) reduces the rate when validation stalls, as above.
     # "exponential" multiplies it by `scheduler_gamma` after every epoch
-    # regardless of the validation loss, which is how Neural Amp Modeler
-    # trains its WaveNets (gamma 0.994). It ignores the plateau settings and
+    # regardless of the validation loss. It ignores the plateau settings and
     # has no floor.
     scheduler: str = "plateau"
     scheduler_gamma: float = 0.994
-    # L2 penalty handed to Adam. 0 disables it. NAM's WaveNet recipe uses 3.17e-7.
+    # L2 penalty handed to Adam. 0 disables it. Typically 1e-6 or less.
     weight_decay: float = 0.0
     # Gradient-norm clipping. Recurrent models on audio produce occasional very
     # large gradients; clipping keeps one bad batch from undoing an epoch.

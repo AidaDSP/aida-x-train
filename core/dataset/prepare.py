@@ -451,7 +451,7 @@ def run(experiment, force: bool = False) -> Dict[str, Any]:
                 targets[split].append(y[:, None])
                 pieces[split].append(int(x.size))
 
-    # Training targets are levelled to a fixed RMS, as Neural Amp Modeler does.
+    # Training targets are levelled to a fixed RMS (-18 dBFS).
     # Spectral and squared-error losses are not scale invariant, so without this
     # the balance between loss terms and the size of the gradients depend on how
     # hot each capture happened to be recorded. The data on disk stay untouched:

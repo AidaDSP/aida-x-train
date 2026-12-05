@@ -277,7 +277,7 @@ def run(experiment, resume: bool = True) -> Dict[str, Any]:
         LOGGER.warning(
             "the mrstft loss is computed on each %d-sample truncated-BPTT chunk, which "
             "is shorter than its largest FFT window; set training.tbptt_interval to "
-            "segment_length (Neural Amp Modeler does not truncate) for a meaningful spectral loss",
+            "segment_length for a meaningful spectral loss",
             training.tbptt_interval,
         )
 
