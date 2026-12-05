@@ -359,7 +359,7 @@ def capture_tab():
         api_name="save_experiment_button",
     )
 
-def parse_settings(path="Configs/Default.json"):
+def parse_settings(path="configs/snapshot_lstm16_1.json"):
     with open(path) as f:
         data = json.load(f)
         model_settings = data["model_settings"]

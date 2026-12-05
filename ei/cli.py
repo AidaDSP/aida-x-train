@@ -9,13 +9,13 @@ Usage:
     export EI_PROJECT_ID=836188
 
     # Full pipeline from a config
-    python3 -m ei.cli run --config configs/foo_experiment_1_config.json
+    python3 -m ei.cli run --config configs/snapshot_lstm16_1.json
 
     # Or step by step
-    python3 -m ei.cli configure-dsp  --config configs/foo_experiment_1_config.json
-    python3 -m ei.cli prepare        --config configs/foo_experiment_1_config.json --experiment runs/my_experiment
+    python3 -m ei.cli configure-dsp  --config configs/snapshot_lstm16_1.json
+    python3 -m ei.cli prepare        --config configs/snapshot_lstm16_1.json --experiment runs/my_experiment
     python3 -m ei.cli upload         --experiment runs/my_experiment
-    python3 -m ei.cli train          --config configs/foo_experiment_1_config.json
+    python3 -m ei.cli train          --config configs/snapshot_lstm16_1.json
     python3 -m ei.cli status         --job-id <id>
     python3 -m ei.cli download       --experiment runs/my_experiment
 
@@ -223,7 +223,7 @@ def _load_config(path: str) -> Dict:
 
 
 def _config_to_custom_params(cfg: Dict) -> Dict[str, str]:
-    """Converts a v2 ExperimentConfig to EI customParameters (all strings)."""
+    """Converts an ExperimentConfig to EI customParameters (all strings)."""
     mc = cfg["model_config"]
     tr = cfg.get("training", {})
     pa = cfg.get("params", {})
