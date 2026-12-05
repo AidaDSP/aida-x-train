@@ -160,6 +160,22 @@ python3 -m core.dataset.csv_generators --format aidax --out dataset/csv/aidax_re
 # Formats: aidax, nam_v1, nam_v2, nam_v3
 ```
 
+### Dataset Generation & Edge-of-Breakup Sweeps (Experimental)
+
+`aida-x-train` includes tools to generate excitation audio and dataset files on-the-fly:
+
+```bash
+# Generate 24-bit PCM excitation WAV and Reaper region CSV
+python3 -m core generate-input --out-wav input.wav --out-csv input.csv --samplerate 48000
+
+# Generate multi-axis Edge Impulse Data Acquisition CBOR files
+python3 -m core generate-dataset --out-directory ./synth_dataset --num-params 1 --format cbor
+```
+
+The generator produces timing calibration blips, broad-spectrum sweeps, and edge-of-breakup calibration tones inspired by Oleg Kapitonov's *tubeAmp-Designer*, formatted as multi-axis Edge Impulse Data Acquisition CBOR (or JSON) files.
+
+> **Warning**: On-the-fly synthetic dataset generation is experimental and currently not ready for production model training. It is undergoing active development and will be refined in a future release. For production training, please use the standard capture datasets listed in the [Capture Signals & Datasets](#supported-standard-datasets) section.
+
 ---
 
 ## Configuration Schema (v1)
@@ -327,21 +343,7 @@ Losses can be combined and weighted in configuration:
 Produces model.aidax (RTNeural weights) + model.tflite (profiler stub) in /home/
 ```
 
-### Dataset Generation & Edge-of-Breakup Sweeps (Experimental)
-
-`aida-x-train` includes tools to generate excitation audio and dataset files on-the-fly:
-
-```bash
-# Generate 24-bit PCM excitation WAV and Reaper region CSV
-python3 -m core generate-input --out-wav input.wav --out-csv input.csv --samplerate 48000
-
-# Generate multi-axis Edge Impulse Data Acquisition CBOR files
-python3 -m core generate-dataset --out-directory ./synth_dataset --num-params 1 --format cbor
-```
-
-The generator produces timing calibration blips, broad-spectrum sweeps, and edge-of-breakup calibration tones inspired by Oleg Kapitonov's *tubeAmp-Designer*, formatted as multi-axis Edge Impulse Data Acquisition CBOR (or JSON) files.
-
-> **Warning**: On-the-fly synthetic dataset generation is experimental and currently not ready for production model training. It is undergoing active development and will be refined in a future release. For production training, please use the standard capture datasets listed in the [Capture Signals & Datasets](#capture-signals--datasets) section.
+For more details on setup and usage with Edge Impulse, see [ei/README.md](ei/README.md).
 
 ---
 
