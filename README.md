@@ -23,13 +23,8 @@ and output signals, exporting them for real-time execution in
   Trained models export with **settled initial hidden states** computed on silence,
   eliminating startup clicks during preset switching.
 - **WaveNet** — A feed-forward conditional WaveNet with summed skip connections,
-  per-layer causal dilated convolutions, and input conditioning projections.
-  Fully configurable at runtime, covering reference topologies such as:
-  - **A1**: Two layer arrays with tanh activation, uniform kernel size 3,
-    power-of-two dilations ($1, 2, 4, \dots, 512$), and a $1 \times 1$ dense head.
-  - **A2**: A single layer array with LeakyReLU ($\alpha = 0.01$) activation, mixed
-    per-layer kernel sizes (6 and 15), an irregular dilation schedule
-    ($1, 3, 7, 17, 41, 101, 239$), and a dilated convolutional head (kernel size 16).
+  per-layer causal dilated convolutions, and input conditioning projections,
+  supporting standard reference topologies such as A1 and A2.
 
 ### Design Principles
 
@@ -49,11 +44,12 @@ and output signals, exporting them for real-time execution in
 aida-x-train/
 ├── core/                    # Core training library and CLI engine
 │   ├── cli.py               # Standalone CLI entry point
-│   ├── config.py            # JSON experiment schema parser and validation (v2)
+│   ├── config.py            # JSON experiment schema parser and validation (v1)
 │   ├── experiment.py        # Experiment directory management & phase tracking
 │   ├── train.py             # GPU-resident training loop with TBPTT, AMP, and TF32
 │   ├── evaluate.py          # ESR, SNR, and composite loss evaluation
 │   ├── dataset/             # Dataset shaping, time-alignment, and synthetic generators
+│   │   ├── csv_generators.py# Standard region marker CSV generator (AIDA-X, NAM v1-v3)
 │   │   ├── prepare.py       # Alignment, normalization, and Reaper CSV split parsing
 │   │   ├── signals.py       # Calibration signals and Kapitonov edge-of-breakup sweeps
 │   │   ├── synthetic.py     # Multi-sensor EI Data Acquisition JSON generator
@@ -91,7 +87,7 @@ Phases share this directory, record their state, and are fully resumable:
 
 ```bash
 # 1. Prepare raw audio into aligned, split tensors
-python3 -m core prepare --config Configs/my_amp.json --experiment runs/my_amp
+python3 -m core prepare --config configs/snapshot_lstm16_1.json --experiment runs/my_amp
 
 # 2. Validate model architecture and deployability (fast, no GPU required)
 python3 -m core validate --experiment runs/my_amp
@@ -151,7 +147,7 @@ runs/my_amp/
 
 | Dataset | Sample Rate | Duration | Notes | Region CSV |
 |---|---|---|---|---|
-| **AIDA-X Reference** | 48 kHz | ~5m 02s | Official capture signal: blips, noise, NAM synthetic DI, and dynamic human guitar riffs. [Download input.wav (Google Drive)](https://drive.google.com/file/d/1TNpaPPc9tdCu6OA1VETWvufc7wG2nQTJ/view?usp=sharing) | `dataset/csv/aidax_reference.csv` |
+| **AIDA-X Reference** | 48 kHz | ~5m 02s | NAM v1 plus dynamic real guitar parts. [Download input.wav (Google Drive)](https://drive.google.com/file/d/1TNpaPPc9tdCu6OA1VETWvufc7wG2nQTJ/view?usp=sharing) | `dataset/csv/aidax_reference.csv` |
 | **NAM v1 / v1.1.1** | 48 kHz | ~2m 59s | Legacy NAM dataset (`v1_1_1.wav`) with 9s validation split at end. | `dataset/csv/nam_v1_1_1.csv` |
 | **NAM v2.0.0** | 48 kHz | ~3m 11s | NAM v2 dataset (`v2_0_0.wav`) with 2x 9s validation splits and trailing blips. | `dataset/csv/nam_v2_0_0.csv` |
 | **NAM v3.0.0** | 48 kHz | ~3m 10s | Modern standard NAM capture signal (`input.wav` / `v3_0_0.wav`) with 9s validation at start and end. | `dataset/csv/nam_v3_0_0.csv` |
@@ -311,22 +307,14 @@ Losses can be combined and weighted in configuration:
   - `hp`: High-pass filtering.
   - `none`: Flat frequency weighting.
 
-### Training WaveNets with the Neural Amp Modeler recipe
+### Neural Amp Modeler (NAM) Recipe Compatibility
 
-`configs/benchmarks/jvm_metal_snapshot_wavenet_nam.json` reproduces, mathematically, how Neural Amp Modeler trains its WaveNets. Each option can also be used on its own.
-
-| Option | Where | NAM equivalent |
-|---|---|---|
-| `"loss_functions": {"mse": 1.0, "mrstft": 0.0005}`, `"pre_filt": "none"` | `model_config` | `mse_weight` 1.0 + `mrstft_weight` 0.0005. NAM trains on **MSE**, not ESR; ESR is only its validation figure |
-| `"target_rms_dbfs": -18.0` (**default, all trainings**) | `model_config` | Training targets levelled to -18 dBFS RMS. MSE and MRSTFT are not scale invariant, so this keeps gradients comparable across captures. `prepare` stores the gain as `linear_gain` in `manifest.json` and leaves the data on disk untouched; training multiplies the targets by it in memory, `evaluate` divides the prediction by it and `export` divides it out of the output stage (`head_scale` for WaveNet, the dense layer for recurrent models), so the exported model keeps the amplifier's real gain. Set `null` to disable. Also applied by the Edge Impulse block |
-| `"context_windows": true` | `training` | `nx`: every window is preceded by `receptive_field` samples of real audio from the same take, masked out of the loss. `segment_length` then counts only scored samples (NAM's `ny`, 8192) |
-| `"scheduler": "exponential"`, `"scheduler_gamma": 0.993` | `training` | `ExponentialLR` per epoch (0.993 standard WaveNet, 0.994 packed) |
-| `"weight_decay": 3.17e-7` | `training` | Adam weight decay used by the packed recipe |
-| `"validation_metric": "esr"` | `training` | NAM selects checkpoints by plain ESR of the raw signals |
-
-Playback trims: `"in_gain"` / `"out_gain"` (dB) in the config `metadata` block are written to the top level of the `.aidax`, where AIDA-X and aidadsp-lv2 read them. They balance loudness inside a model library and are independent of the target levelling above.
-
-Not covered: NAM's "packed/slimmable" training of several widths in one container. Edge Impulse blocks do not yet expose these options.
+`aida-x-train` supports training options matching how Neural Amp Modeler trains its models:
+- Training on MSE + Multi-Resolution STFT (`mrstft`) loss.
+- Target level conditioning (automatic levelling to -18 dBFS RMS with output-stage compensation on export).
+- Real-audio context windows (`context_windows: true`).
+- Exponential learning rate scheduling and Adam weight decay.
+- Checkpoint validation selection on plain raw ESR.
 
 ---
 
@@ -342,7 +330,7 @@ Not covered: NAM's "packed/slimmable" training of several widths in one containe
        │
        ├── Reads binary .safetensors / .npy arrays (zero JSON overhead)
        ├── Extracts multi-axis parameters: [input_audio, param_1..N, target_audio]
-       ├── Generates v2 config and executes core train & export phases
+       ├── Generates v1 experiment config and executes core train & export phases
        │
        ▼
 Produces model.aidax (RTNeural weights) + model.tflite (profiler stub) in /home/
@@ -399,7 +387,7 @@ python3 grui/app.py
 docker compose -f grui/compose.grui.yaml up
 ```
 
-The UI is decoupled from the training engine: it constructs valid v2 configurations and invokes the core CLI workflows, preventing interface drift.
+The UI is decoupled from the training engine: it constructs valid experiment configurations and invokes the core CLI workflows, preventing interface drift.
 
 ---
 

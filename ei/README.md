@@ -103,8 +103,8 @@ export EI_LEARN_BLOCK_ID=42
 
 ```bash
 python3 -m ei.cli run \
-    --config configs/ei_test/jvm400h_metal_snapshot.json \
-    --experiment runs/ei_jvm_snapshot
+    --config configs/snapshot_lstm16_1.json \
+    --experiment runs/my_experiment
 ```
 
 ---
@@ -113,34 +113,34 @@ python3 -m ei.cli run \
 
 ```bash
 # 1. Set DSP axes to match config param count
-python3 -m ei.cli configure-dsp --config configs/ei_test/jvm400h_metal_snapshot.json
+python3 -m ei.cli configure-dsp --config configs/snapshot_lstm16_1.json
 
 # 2. Generate EI JSON dataset from recordings
 python3 -m ei.cli prepare \
-    --config     configs/ei_test/jvm400h_metal_snapshot.json \
-    --experiment runs/ei_jvm_snapshot
+    --config     configs/snapshot_lstm16_1.json \
+    --experiment runs/my_experiment
 
 # 3. Upload JSON files to EI
-python3 -m ei.cli upload --experiment runs/ei_jvm_snapshot
+python3 -m ei.cli upload --experiment runs/my_experiment
 
 # 4. Trigger DSP feature generation and wait
 python3 -m ei.cli generate-features
 
 # 5. Start training job (all hyperparams from config)
-python3 -m ei.cli train --config configs/ei_test/jvm400h_metal_snapshot.json
+python3 -m ei.cli train --config configs/snapshot_lstm16_1.json
 
 # 6. Poll until done
 python3 -m ei.cli status --job-id <id> --poll
 
 # 7. Download model.aidax
-python3 -m ei.cli download --experiment runs/ei_jvm_snapshot
+python3 -m ei.cli download --experiment runs/my_experiment
 ```
 
 ---
 
 ## Hyperparameters
 
-All 16 parameters in `parameters.json` are passed via `customParameters` in the
+All 17 parameters in `parameters.json` are passed via `customParameters` in the
 training API call and read from `sys.argv` by `train.py`.  They are derived
 automatically from the experiment config by `ei/cli.py:_config_to_custom_params`:
 
@@ -148,6 +148,8 @@ automatically from the experiment config by `ei/cli.py:_config_to_custom_params`
 |---|---|
 | `epochs` | `training.epochs` |
 | `learning-rate` | `training.learning_rate` |
+| `min-learning-rate` | `training.min_learning_rate` |
+| `early-stopping-patience` | `training.early_stopping_patience` |
 | `model-type` | `model_config.unit_type` |
 | `hidden-size` | `model_config.hidden_size` |
 | `n-layers` | `model_config.num_layers` |
