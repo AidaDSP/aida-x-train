@@ -327,9 +327,13 @@ def run(
     else:
         raise ExportError(f"no export path for architecture {arch!r}")
 
-    # Propagate experiment metadata to top-level model dictionary
-    if config.metadata:
-        model_dict["metadata"] = dict(config.metadata)
+    # Propagate experiment metadata to top-level model dictionary.
+    # Model license is distinct from training source code license (MIT).
+    # Default model license to Non-Commercial (CC BY-NC 4.0) unless overridden.
+    meta = dict(config.metadata) if config.metadata else {}
+    if "license" not in meta:
+        meta["license"] = "CC BY-NC 4.0"
+    model_dict["metadata"] = meta
 
     # Playback trims, in dB, read by AIDA-X and aidadsp-lv2 from the top level
     # of the file. They exist to balance the loudness of models within a
