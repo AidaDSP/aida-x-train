@@ -41,3 +41,9 @@ def test_wavenet_export_declares_the_input_channels(tmp_path):
 
     assert exported["in_shape"][-1] == 2
     assert exported["layers"][0]["condition_size"] == 2
+
+
+def test_export_defaults_to_nc_model_license(tmp_path):
+    exported = _export(tmp_path, TINY_LSTM, 1)
+    assert exported.get("metadata", {}).get("license") == "CC BY-NC 4.0"
+
