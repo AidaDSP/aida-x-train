@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 1,
   "model_config": {
     "architecture": "wavenet",
     "head_scale": 0.02,
