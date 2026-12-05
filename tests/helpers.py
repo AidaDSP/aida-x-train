@@ -47,7 +47,7 @@ def make_experiment(
     if linear_gain is not None:
         manifest["linear_gain"] = linear_gain
     cfg = {
-        "version": 2,
+        "version": 1,
         "model_config": model_config,
         "params": {"n": 0, "datasets": [{"input": "x.wav", "target": "y.wav"}]},
         "training": {
