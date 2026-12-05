@@ -1,4 +1,4 @@
-"""Tests for the training options that mirror the Neural Amp Modeler recipe."""
+"""Tests for extended training options (context windows, exponential scheduler, weight decay)."""
 
 import pytest
 

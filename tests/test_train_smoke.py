@@ -47,7 +47,7 @@ def test_both_schedulers_run_and_resume(tmp_path, sched):
     assert train.run(exp, resume=True)["epochs"] == 3
 
 
-def test_nam_recipe_options_train_together(tmp_path):
+def test_spectral_loss_recipe_options_train_together(tmp_path):
     """MSE + MRSTFT, levelled target, context windows, exponential schedule, ESR selection."""
     pytest.importorskip("auraloss")
     from core import train
@@ -69,12 +69,12 @@ def test_nam_recipe_options_train_together(tmp_path):
     assert summary["best_loss"] == summary["best_loss"]
 
 
-NAM_LOSS = {"mse": 1.0, "mrstft": 0.0005}
+SPECTRAL_LOSS = {"mse": 1.0, "mrstft": 0.0005}
 RNN_LOSS = {"esr": 0.75, "dc": 0.25}
 
 
 @pytest.mark.parametrize("arch", ["lstm", "wavenet"])
-@pytest.mark.parametrize("recipe", ["rnn_loss", "nam_loss"])
+@pytest.mark.parametrize("recipe", ["rnn_loss", "spectral_loss"])
 @pytest.mark.parametrize("context", [False, True])
 def test_loss_recipe_matrix_runs_for_every_architecture(tmp_path, arch, recipe, context):
     """Either loss recipe, on either family, with either windowing, raw test ESR at the end."""
@@ -82,11 +82,11 @@ def test_loss_recipe_matrix_runs_for_every_architecture(tmp_path, arch, recipe, 
     from core import evaluate, train
 
     base = TINY_LSTM if arch == "lstm" else TINY_WAVENET
-    loss = RNN_LOSS if recipe == "rnn_loss" else NAM_LOSS
+    loss = RNN_LOSS if recipe == "rnn_loss" else SPECTRAL_LOSS
     cfg = dict(base, loss_functions=loss, pre_filt="awlp" if recipe == "rnn_loss" else "none")
     training = {
         "segment_length": 1400,
-        "tbptt_interval": 1400,  # NAM does not truncate; also keeps mrstft meaningful
+        "tbptt_interval": 1400,
         "context_windows": context,
         "validation_metric": "esr",
     }
