@@ -6,7 +6,7 @@
         "description": "LSTM/GRU-based neural audio processing model for audio effects modeling and conditioning. Supports both LSTM and GRU architectures with configurable parameters.",
         "operatesOn": "other",
         "indRequiresGpu": false,
-        "repositoryUrl": "https://github.com/MaxPayne86/aida-x-train-ei"
+        "repositoryUrl": "https://github.com/AidaDSP/aida-x-train"
     },
     "parameters": [
         {
