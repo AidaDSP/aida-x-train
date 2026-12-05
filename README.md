@@ -2,7 +2,7 @@
 
 Training and export of neural audio models for real-time virtual analog emulation.
 
-**Copyright (c) 2025 Aida DSP (Massimo Pennazio)**  
+**Copyright (c) 2026 Aida DSP (Massimo Pennazio)**  
 **SPDX-License-Identifier: MIT**
 
 ---
